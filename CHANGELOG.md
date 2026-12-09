@@ -13,7 +13,7 @@ First public release of HardenAudit for Linux.
   containers, web servers, databases and caches, TLS certificates, open ports and firewall,
   software and updates, end of life (OS, runtimes, kernel age), shares and permissions,
   logging, detection and SIEM forwarding.
-- Same self-contained HTML report as HardenAudit for Windows (generated from its template by
+- Same self-contained HTML report as HardenAudit for Windows, with an orange accent (generated from its template by
   `build/make_template.py`), findings CSV and full JSON; optional pseudonymization with the
   mapping kept on site.
 - `build/check_output.py` and `build/ui_audit.py` checks; GitHub Actions CI on six

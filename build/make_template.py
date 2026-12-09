@@ -42,6 +42,11 @@ rep('<span class="lbl">Open ports</span></button>',
 rep('<section class="view" id="view-ports"></section>', '<section class="view" id="view-ports"></section>\n  <section class="view" id="view-processes"></section>')
 
 
+# --- Linux accent: orange instead of the Windows lime (logo, active view, main buttons) ---
+rep(":root { --mint: #c8f04c; --mint-ink: #1c2700; --lime: #c8f04c; --lime-ink: #1c2700; }",
+    ":root { --mint: #ff9a3c; --mint-ink: #2b1300; --lime: #ff9a3c; --lime-ink: #2b1300; }")
+rep("200, 240, 76", "255, 154, 60", 3)
+
 # --- summary ---------------------------------------------------------------------------
 rep('String(hkFailed), "of " + hkRows.length + " HardeningKitty checks"]', 'hkRows.length ? String(hkFailed) : "\\u2014", hkRows.length ? "of " + hkRows.length + " Lynis tests" : "Lynis not run"]')
 rep('[["Host", M.hostname], ["Domain / workgroup", M.domain], ["Domain role", M.domainRole], ["Operating system", M.os],\n'
