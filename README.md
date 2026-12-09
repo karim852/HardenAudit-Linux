@@ -15,6 +15,12 @@
 <a href="https://ko-fi.com/k0r1m"><img src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=flat-square&logo=kofi&logoColor=white"></a>
 </p>
 
+<p align="center">
+  <img src="docs/hardenaudit-report.gif" alt="HardenAudit for Linux report" width="100%">
+  <br><sub>A real run, pseudonymized: numbers count up, the highlight slides between views,
+  findings cascade in and the detail window springs open.</sub>
+</p>
+
 ---
 
 Copy one folder to a Linux server, run one command, and get a full hardening audit of the
@@ -34,12 +40,6 @@ sudo sh hardenaudit-linux.sh                # full audit
 sudo sh hardenaudit-linux.sh -p             # pseudonymized, mapping kept on site
 sudo sh hardenaudit-linux.sh -q --no-lynis  # fast run
 ```
-
-<p align="center">
-  <img src="docs/hardenaudit-report.gif" alt="HardenAudit report" width="100%">
-  <br><sub>The report: one self-contained HTML file, sidebar views, findings with detail
-  windows, Lynis and CIS baselines, light and dark theme. Real run, pseudonymized.</sub>
-</p>
 
 ---
 
@@ -243,6 +243,7 @@ The audit's own processes are marked "this audit" and never judged.
 |---|---|
 | `build/check_output.py <dir>` | JSON parses, CSV has its BOM, no template placeholder left, IDs unique, every failed finding has risk / recommendation / reference / evidence, no awk error recorded with `HA_DEBUG=1` |
 | `build/ui_audit.py <report.html>` | Playwright + Chrome: every view, tab, sort, export, print, theme and search, no sideways scroll at 390 / 768 / 1280 px, no JavaScript error |
+| `build/readme_gif.py <report.html> <out.gif>` | records the animated GIF shown at the top of this README |
 | `build/make_template.py` | regenerates `assets/report-template-linux.html` from the [Windows template](https://github.com/karim852/HardenAudit-Windows/blob/main/assets/report-template.html) + `build/linux-views.js` |
 
 ```sh
