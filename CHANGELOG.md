@@ -16,5 +16,7 @@ First public release of HardenAudit for Linux.
 - Same self-contained HTML report as HardenAudit for Windows, with an orange accent (generated from its template by
   `build/make_template.py`), findings CSV and full JSON; optional pseudonymization with the
   mapping kept on site.
+- Subtle report motion (count-up, sliding highlight, spring detail window, decoded IDs), off
+  with the reader's reduce-motion setting, in print, or with `<html data-motion="off">`.
 - `build/check_output.py` and `build/ui_audit.py` checks; GitHub Actions CI on six
   distributions plus a full run on an Ubuntu VM, and release workflow.
