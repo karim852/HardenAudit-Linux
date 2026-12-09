@@ -151,6 +151,12 @@ On a server without git: copy the folder with `scp`, WinSCP or a USB stick.
 Every table can be sorted, filtered and exported to CSV; the report prints as a whole or
 one section at a time, and works on a phone.
 
+Subtle motion: numbers count up, gauge markers slide to their value, views fade in with
+cascading rows, the sidebar highlight slides, the detail window springs open and the
+`HA-xxxx` identifier decodes. It switches off by itself with the reader's
+*reduce motion* setting and when printing; open the HTML and set `<html data-motion="off">`
+to turn it off for good.
+
 ---
 
 ## 🔍 What is checked
