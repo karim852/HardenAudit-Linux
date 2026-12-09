@@ -1202,7 +1202,7 @@ th[aria-sort="descending"]::after { content: " \25BC"; font-size: 9px; }
     });
     v.appendChild(meta);
     if (/test/i.test(String(M.toolVersion || ""))) v.appendChild(el("div", { "class": "note warn", text: "TEST VERSION (" + M.toolVersion + ") \u2014 results must be validated before being used in a client deliverable." }));
-    if (M.demo) v.appendChild(el("div", { "class": "note warn", text: "DEMONSTRATION REPORT — all data in this report is fictional (generated with -Demo)." }));
+    if (M.demo) v.appendChild(el("div", { "class": "note warn", text: "DEMONSTRATION REPORT — all data in this report is fictional (docs/demo, built with build/make_demo.py)." }));
     var OE = M.osEol || {};
     if (OE.status === "eol") v.appendChild(el("div", { "class": "note warn eol-banner", text: "END-OF-LIFE OPERATING SYSTEM: " + M.os + " \u2014 vendor support ended on " + OE.date + " (" + OE.label + "). No more security updates" + (OE.extended ? " unless the extended support is active (" + OE.extended + ")" : "") + ". See finding HA-3101." }));
     else if (OE.status === "soon") v.appendChild(el("div", { "class": "note warn", text: "Operating system support ends soon: " + M.os + " on " + OE.date + " (in " + OE.daysLeft + " days). Plan the upgrade (finding HA-3101)." }));

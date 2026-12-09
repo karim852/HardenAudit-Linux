@@ -47,6 +47,9 @@ rep(":root { --mint: #c8f04c; --mint-ink: #1c2700; --lime: #c8f04c; --lime-ink: 
     ":root { --mint: #ff9a3c; --mint-ink: #2b1300; --lime: #ff9a3c; --lime-ink: #2b1300; }")
 rep("200, 240, 76", "255, 154, 60", 3)
 
+# --- demo banner: the Linux demo comes from build/make_demo.py, not from a -Demo switch
+rep("all data in this report is fictional (generated with -Demo).", "all data in this report is fictional (docs/demo, built with build/make_demo.py).")
+
 # --- summary ---------------------------------------------------------------------------
 rep('String(hkFailed), "of " + hkRows.length + " HardeningKitty checks"]', 'hkRows.length ? String(hkFailed) : "\\u2014", hkRows.length ? "of " + hkRows.length + " Lynis tests" : "Lynis not run"]')
 rep('[["Host", M.hostname], ["Domain / workgroup", M.domain], ["Domain role", M.domainRole], ["Operating system", M.os],\n'

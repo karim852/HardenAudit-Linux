@@ -11,6 +11,7 @@
 <img src="https://img.shields.io/badge/Mode-Read--only-22c55e?style=flat-square">
 <img src="https://img.shields.io/badge/Install-Nothing-22c55e?style=flat-square">
 <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg"></a>
+<a href="docs/demo"><img src="https://img.shields.io/badge/Demo-Report-ff9a3c?style=flat-square"></a>
 <img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square">
 <a href="https://ko-fi.com/k0r1m"><img src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=flat-square&logo=kofi&logoColor=white"></a>
 </p>
@@ -48,6 +49,7 @@ sudo sh hardenaudit-linux.sh -q --no-lynis  # fast run
 - [Installation](#-installation)
 - [Running your first audit](#-running-your-first-audit)
 - [The report](#-the-report)
+- [Demo report](#-demo-report)
 - [What is checked](#-what-is-checked)
 - [Scores](#-scores)
 - [Outputs and pseudonymization](#-outputs-and-pseudonymization)
@@ -159,6 +161,24 @@ to turn it off for good.
 
 ---
 
+## 🎬 Demo report
+
+[`docs/demo/`](docs/demo) holds a complete report of a **fictional** server, `SRV-WEB-01` in the
+`client-a.local` domain: a web stack left in a bad state on purpose (nginx with TLS 1.0 and
+directory listing, PHP 7.4 and PostgreSQL 12 past end of life, Redis without a password, a
+privileged Docker container, a crypto miner in `/tmp`, SSSD without certificate checking).
+
+| File | Content |
+|---|---|
+| [`hardenaudit-linux_SRV-WEB-01_demo.html`](docs/demo/hardenaudit-linux_SRV-WEB-01_demo.html) | the report: download it and open it in a browser |
+| [`…_demo_findings.csv`](docs/demo/hardenaudit-linux_SRV-WEB-01_demo_findings.csv) | the findings in audit format |
+| [`…_demo_data.json`](docs/demo/hardenaudit-linux_SRV-WEB-01_demo_data.json) | the data behind it |
+
+Every name and address is invented. `python3 build/make_demo.py` rebuilds the HTML and CSV from
+the JSON after a change to the report template.
+
+---
+
 ## 🔍 What is checked
 
 | Area | Content |
@@ -244,6 +264,7 @@ The audit's own processes are marked "this audit" and never judged.
 | `build/check_output.py <dir>` | JSON parses, CSV has its BOM, no template placeholder left, IDs unique, every failed finding has risk / recommendation / reference / evidence, no awk error recorded with `HA_DEBUG=1` |
 | `build/ui_audit.py <report.html>` | Playwright + Chrome: every view, tab, sort, export, print, theme and search, no sideways scroll at 390 / 768 / 1280 px, no JavaScript error |
 | `build/readme_gif.py <report.html> <out.gif>` | records the animated GIF shown at the top of this README |
+| `build/make_demo.py` | rebuilds the demo report of `docs/demo` from its fictional data |
 | `build/make_template.py` | regenerates `assets/report-template-linux.html` from the [Windows template](https://github.com/karim852/HardenAudit-Windows/blob/main/assets/report-template.html) + `build/linux-views.js` |
 
 ```sh
