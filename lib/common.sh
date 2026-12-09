@@ -1,0 +1,140 @@
+# shellcheck shell=sh
+# HardenAudit for Linux - shared helpers (POSIX sh + awk, no bash required).
+# All collectors write tab-separated records into the working folder $W; the report step
+# converts them to JSON. Values are sanitised (tabs / new lines -> spaces) when written.
+
+TAB=$(printf '\t')
+
+# HA_DEBUG=1: awk errors are written to the working folder even where the call silences stderr
+if [ "${HA_DEBUG:-0}" = 1 ]; then awk() { command awk "$@" 2>>"${W:-/tmp}/awk-errors.txt"; }; fi
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# rec FILE field1 field2 ...  -> one TSV record (tabs/CR/LF inside fields become spaces)
+rec() {
+    _rf=$1; shift
+    { printf '%s\037' "$@" | tr '\t\r\n\037' '   \t'; echo; } >> "$_rf"
+}
+
+# err COLLECTOR MESSAGE -> collection error shown in "Method & limits"
+err() { rec "$W/errors.tsv" "$1" "$2"; }
+
+# log line on the console
+say() { printf '[*] %s - %s\n' "$(date '+%H:%M:%S')" "$*"; }
+
+# T SECONDS cmd args...  -> run with a timeout when the system has one
+T() {
+    _ts=$1; shift
+    case "$TIMEOUT_STYLE" in
+        gnu)  timeout "$_ts" "$@" ;;
+        bb)   timeout -t "$_ts" "$@" ;;
+        *)    "$@" ;;
+    esac
+}
+TIMEOUT_STYLE=none
+if have timeout; then
+    if timeout 2 true >/dev/null 2>&1; then TIMEOUT_STYLE=gnu
+    elif timeout -t 2 true >/dev/null 2>&1; then TIMEOUT_STYLE=bb; fi
+fi
+
+# Days between today and an epoch / a date string (GNU and BusyBox date both accept YYYY-MM-DD)
+NOW_EPOCH=$(date +%s)
+epoch_of() { date -d "$1" +%s 2>/dev/null; }
+days_since_epoch() { [ -n "$1" ] && echo $(( (NOW_EPOCH - $1) / 86400 )); }
+
+# file metadata: "mode owner group" (mode in octal, e.g. 644)
+# -L: symbolic links are followed (/bin -> usr/bin is judged on its target)
+fstat() { stat -L -c '%a %U %G' "$1" 2>/dev/null; }
+fmode() { stat -L -c '%a' "$1" 2>/dev/null; }
+fowner() { stat -L -c '%U' "$1" 2>/dev/null; }
+fgroup() { stat -L -c '%G' "$1" 2>/dev/null; }
+
+# mode_within MODE MAX -> true when MODE grants nothing beyond MAX (e.g. mode_within 640 644)
+mode_within() { [ -n "$1" ] && [ $(( 0$1 & ~0$2 & 07777 )) -eq 0 ]; }
+# other/group write bits
+mode_o_w() { [ -n "$1" ] && [ $(( 0$1 & 02 )) -ne 0 ]; }
+mode_g_w() { [ -n "$1" ] && [ $(( 0$1 & 020 )) -ne 0 ]; }
+mode_o_r() { [ -n "$1" ] && [ $(( 0$1 & 04 )) -ne 0 ]; }
+
+# Kernel parameter from /proc/sys (no sysctl binary needed). Empty when absent.
+sysctl_get() {
+    _sp=$(printf '%s' "$1" | tr '.' '/')
+    [ -r "/proc/sys/$_sp" ] && tr -s ' \t' ' ' < "/proc/sys/$_sp" | head -1
+}
+
+# Process table built once: pid comm exe uid unit cmdline
+proc_running() {  # proc_running REGEX  (matched against comm and exe basename, whole word)
+    [ -s "$W/procs.tsv" ] || return 1
+    awk -F '\t' -v re="^($1)$" '{ n=$3; sub(/.*\//,"",n); if ($2 ~ re || n ~ re) { f=1; exit } } END { exit !f }' "$W/procs.tsv"
+}
+
+# Service state (systemd, OpenRC, or process fallback)
+svc_active() {  # svc_active unit-or-process-name...
+    for _s in "$@"; do
+        if [ "$INIT" = systemd ]; then
+            systemctl is-active --quiet "$_s" 2>/dev/null && return 0
+        elif [ "$INIT" = openrc ]; then
+            rc-service "$_s" status >/dev/null 2>&1 && return 0
+        fi
+        proc_running "$_s" && return 0
+    done
+    return 1
+}
+svc_enabled() {
+    for _s in "$@"; do
+        if [ "$INIT" = systemd ]; then
+            case "$(systemctl is-enabled "$_s" 2>/dev/null)" in enabled|enabled-runtime|static|alias|indirect) return 0 ;; esac
+        elif [ "$INIT" = openrc ]; then
+            rc-update show 2>/dev/null | awk -v s="$_s" '$1==s{f=1} END{exit !f}' && return 0
+        fi
+    done
+    return 1
+}
+
+# Installed package test against the inventory built by the software collector
+pkg_installed() {
+    [ -s "$W/pkgs.tsv" ] || return 1
+    awk -F '\t' -v re="^($1)$" '$1 ~ re { f=1; exit } END { exit !f }' "$W/pkgs.tsv"
+}
+pkg_version() {
+    awk -F '\t' -v n="$1" '$1==n { print $2; exit }' "$W/pkgs.tsv" 2>/dev/null
+}
+
+# Concatenate config files, comments and blank lines removed
+cfg_cat() { for _c in "$@"; do [ -r "$_c" ] && cat "$_c"; done 2>/dev/null | sed -e 's/^[[:space:]]*//' -e '/^#/d' -e '/^$/d'; }
+
+# Value of "Key value" / "Key=value" from config files (first match, case-insensitive key)
+cfg_val() {  # cfg_val KEY file...
+    _k=$1; shift
+    cfg_cat "$@" | awk -v k="$_k" 'BEGIN{k=tolower(k)} { line=$0; sub(/[[:space:]]*#.*/,"",line); n=split(line,a,/[[:space:]=]+/); if (tolower(a[1])==k) { sub(/^[^[:space:]=]+[[:space:]]*=?[[:space:]]*/,"",line); gsub(/^"|"$/,"",line); print line; exit } }'
+}
+
+# ---------------- JSON ----------------
+# js STRING -> JSON-escaped string without quotes ("<" escaped so it is safe inside <script>)
+js() {
+    printf '%s' "$1" | awk 'function esc(s,   o, i, c) { o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s } BEGIN { ORS="" } { if (NR>1) printf " "; printf "%s", esc($0) }'
+}
+jstr() { printf '"%s"' "$(js "$1")"; }
+jnum() { case "$1" in ''|*[!0-9.-]*|*.*.*|-) printf null ;; *) printf '%s' "$1" | awk '{ if ($0 ~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/) printf "%s", $0; else printf "%d", $0+0 }' ;; esac; }
+jbool() { case "$1" in 1|true|True|yes|Yes|Y|on) printf true ;; 0|false|False|no|No|N|off) printf false ;; *) printf null ;; esac; }
+
+# tsvjson FILE "Name:s,Count:n,Enabled:b,Items:l" -> JSON array of objects
+#   s = string, n = number (else null), b = boolean (else null), l = list split on "|"
+tsvjson() {
+    if [ ! -s "$1" ]; then printf '[]'; return; fi
+    awk -F '\t' -v spec="$2" '
+    function esc(s,   o, i, c) { o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s }
+    function val(t, v,   n, a, i, o) {
+        if (t == "n") return (v ~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/) ? v : "null"
+        if (t == "b") { if (v ~ /^(1|true|True|yes|Yes|Y|on)$/) return "true"; if (v ~ /^(0|false|False|no|No|N|off)$/) return "false"; return "null" }
+        if (t == "l") { if (v == "") return "[]"; n = split(v, a, "|"); o = "["; for (i = 1; i <= n; i++) o = o (i > 1 ? "," : "") "\"" esc(a[i]) "\""; return o "]" }
+        return "\"" esc(v) "\""
+    }
+    BEGIN { nf = split(spec, s, ","); for (i = 1; i <= nf; i++) { split(s[i], p, ":"); name[i] = p[1]; typ[i] = p[2] } printf "[" }
+    {
+        printf "%s{", (NR > 1 ? "," : "")
+        for (i = 1; i <= nf; i++) printf "%s\"%s\":%s", (i > 1 ? "," : ""), name[i], val(typ[i], $i)
+        printf "}"
+    }
+    END { printf "]" }' "$1"
+}

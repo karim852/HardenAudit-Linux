@@ -1,0 +1,99 @@
+name: CI
+
+# Every push to main and every pull request: POSIX syntax on dash and BusyBox, the report
+# template regenerated from the Windows one, a run on six distributions (containers) and a
+# full run with Lynis on a real Ubuntu VM, then the report is clicked through in Chrome.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: POSIX syntax and template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shells
+        run: sudo apt-get update -q && sudo apt-get install -y -q dash busybox
+
+      - name: sh syntax (dash and BusyBox ash)
+        run: |
+          for f in hardenaudit-linux.sh lib/*.sh; do
+            dash -n "$f" && busybox sh -n "$f" || { echo "::error file=$f::syntax error"; exit 1; }
+          done
+          echo "all scripts parse"
+
+      - name: Python helpers compile
+        run: python3 -m py_compile build/*.py
+
+      # The Linux report template is generated from the Windows one: it must be up to date.
+      - uses: actions/checkout@v4
+        with:
+          repository: karim852/HardenAudit-Windows
+          path: windows
+
+      - name: Template regenerated from the Windows template
+        run: |
+          python3 -I build/make_template.py windows/assets/report-template.html /tmp/linux.html
+          if ! cmp -s /tmp/linux.html assets/report-template-linux.html; then
+            diff /tmp/linux.html assets/report-template-linux.html | head -40
+            echo "::warning::assets/report-template-linux.html differs from the template generated from HardenAudit-Windows"
+          fi
+
+  distros:
+    name: Run · ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:24.04", "ubuntu:20.04", "alpine:3.20", "rockylinux:9", "fedora:42"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Audit inside the container (pseudonymized, without Lynis)
+        run: |
+          mkdir -p out
+          docker run --rm -e HA_DEBUG=1 -v "$PWD:/src:ro" -v "$PWD/out:/out" "${{ matrix.image }}" \
+            sh -c 'cd /src && sh hardenaudit-linux.sh -p --no-lynis --no-open -o /out'
+
+      - name: Check the outputs
+        run: sudo python3 build/check_output.py out
+
+  host:
+    name: Full run on Ubuntu VM (with Lynis) and report UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Audit the runner (pseudonymized, Lynis included)
+        run: sudo HA_DEBUG=1 sh hardenaudit-linux.sh -p --no-open --lynis-timeout 1800 -o "$RUNNER_TEMP/out"
+
+      - name: Check the outputs
+        run: sudo python3 build/check_output.py "$RUNNER_TEMP/out"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Click through every view in Chrome
+        run: |
+          python -m pip install -q playwright
+          sudo cp "$(sudo sh -c "ls $RUNNER_TEMP/out/*.html | head -n 1")" report.html && sudo chmod 644 report.html
+          python build/ui_audit.py report.html | tee ui.txt
+          tail -n 1 ui.txt | grep -q ' FAIL 0$'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-runner-report
+          path: report.html
+          retention-days: 7

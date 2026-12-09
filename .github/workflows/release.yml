@@ -1,0 +1,70 @@
+name: Release
+
+# A tag such as v1.0.1 checks the scripts, packages the tool (zip and tar.gz) and publishes a
+# GitHub release with SHA256SUMS.txt. "Run workflow" builds the packages without releasing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package and publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches the script version
+        id: ver
+        run: |
+          ver="$(sed -n 's/^VERSION="\(.*\)"/\1/p' hardenaudit-linux.sh)"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "Script version: $ver"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$ver" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match VERSION $ver"; exit 1
+          fi
+
+      - name: Syntax and smoke run
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q dash
+          for f in hardenaudit-linux.sh lib/*.sh; do dash -n "$f"; done
+          sudo sh hardenaudit-linux.sh -p --no-lynis --no-open -q -o "$RUNNER_TEMP/smoke"
+          sudo python3 build/check_output.py "$RUNNER_TEMP/smoke"
+
+      - name: Build the packages
+        run: |
+          name="HardenAudit-Linux-${{ steps.ver.outputs.version }}"
+          mkdir -p "stage/$name" release
+          cp -R hardenaudit-linux.sh lib assets lynis README.md CHANGELOG.md LICENSE "stage/$name/"
+          (cd stage && zip -qr -X "../release/$name.zip" "$name" && tar -czf "../release/$name.tar.gz" "$name")
+          cd release && sha256sum ./* | sed 's# \./# #' > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="## ${{ steps.ver.outputs.version }}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          printf '\n---\nExtract the archive on the server and run `sudo sh hardenaudit-linux.sh`. Verify the download with `SHA256SUMS.txt`.\n' >> notes.md
+          cat notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: release/
+          retention-days: 30
+
+      - name: Create or complete the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/* \
+              --title "HardenAudit for Linux $GITHUB_REF_NAME" \
+              --notes-file notes.md --verify-tag
+          fi
