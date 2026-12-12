@@ -56,8 +56,6 @@ sudo sh hardenaudit-linux.sh -q --no-lynis  # fast run
 - [CLI reference](#-cli-reference)
 - [Read-only, really](#-read-only-really)
 - [Tests](#-tests)
-- [CI and releases](#-ci-and-releases)
-- [Limits](#-limits)
 - [Credits](#-credits)
 - [Ecosystem](#-ecosystem)
 
@@ -271,36 +269,6 @@ The audit's own processes are marked "this audit" and never judged.
 python3 build/make_template.py ../HardenAudit-Windows/assets/report-template.html /tmp/linux.html
 cmp /tmp/linux.html assets/report-template-linux.html
 ```
-
----
-
-## 🏗️ CI and releases
-
-Two GitHub Actions workflows live in `.github/workflows/`:
-
-| Workflow | When | What it does |
-|---|---|---|
-| `ci.yml` | every push and pull request | syntax on dash and BusyBox, template regenerated from the Windows repo; audit in **Debian 12, Ubuntu 24.04 and 20.04, Alpine 3.20, Rocky 9 and Fedora 42** containers; full run with Lynis on an Ubuntu VM, then the report is clicked through in Chrome |
-| `release.yml` | every `v*` tag, or by hand from the Actions tab | checks the tag matches `VERSION`, smoke run, packages `.tar.gz` and `.zip`, publishes the release with `SHA256SUMS.txt` and the notes from `CHANGELOG.md` |
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
-
----
-
-## ⚠️ Limits
-
-- Local view only: the directory itself (AD / LDAP membership, domain password policy), network devices and cloud are out of scope.
-- Processes: one snapshot at the start. Command-line secrets are masked, but review the report before sharing it.
-- Applications: configurations are read from the standard package locations; configuration inside container images is not analysed.
-- In a container, partitioning, kernel, firewall and auditd are shown as not applicable.
-- Listening is not reachability: confirm exposure with a scan inside the authorized scope.
-- Agent detection uses process names, paths and install folders.
-- End-of-life dates come from a built-in table (December 2026); dates marked approximate must be confirmed.
-- Lynis needs `find`: on minimal images without it, Lynis is reported as not run.
-- CIS check IDs are this tool's own numbering. Commercial use of CIS Benchmarks requires a CIS SecureSuite membership.
 
 ---
 
