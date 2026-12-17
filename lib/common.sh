@@ -19,8 +19,14 @@ rec() {
 # err COLLECTOR MESSAGE -> collection error shown in "Method & limits"
 err() { rec "$W/errors.tsv" "$1" "$2"; }
 
-# log line on the console
-say() { printf '[*] %s - %s\n' "$(date '+%H:%M:%S')" "$*"; }
+# log line on the console (animated console: becomes the sub-label of the running step)
+say() {
+    if [ "${UI:-0}" = 1 ]; then
+        if [ "${UI_ACTIVE:-0}" = 1 ]; then printf '%s' "$*" > "$W/ui_sub"; else printf '     %s%s %s%s\n' "$C_D" "$G_DOT" "$*" "$C_R"; fi
+        return 0
+    fi
+    printf '[*] %s - %s\n' "$(date '+%H:%M:%S')" "$*"
+}
 
 # T SECONDS cmd args...  -> run with a timeout when the system has one
 T() {

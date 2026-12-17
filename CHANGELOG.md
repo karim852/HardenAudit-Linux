@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- Animated console: banner, scanning beam with elapsed time on the step in progress (Lynis shows
+  the section it is testing), one line per collector with what it found, counts per category
+  with the High / Critical findings, gauges and severity strip at the end. POSIX sh (dash, bash,
+  BusyBox ash). Plain lines as before when the output is not a terminal, in CI, with `TERM=dumb`,
+  `NO_COLOR`, `HA_PLAIN=1` or `--plain`. Ctrl+C restores the terminal.
+- The report opens in the browser at the end also under `sudo` (sudo removes `DISPLAY`): the
+  desktop session of the sudo user is found (X11 / Wayland) and the browser runs as that user,
+  never as root. `gio` and `sensible-browser` as fallbacks, WSL opens the Windows browser.
+- `--lynis-timeout` default raised from 12000 s to 120000 s.
+- `sudo ... -o <existing folder>` no longer changes the owner of that folder (only the report
+  files, and the folder when the run created it).
+- Options that need a value (`-o`, `-s`, `--lynis-timeout`, `--event-days`) give a clear message
+  instead of "shift: can't shift that many".
+- Pseudonymization also replaces people's accounts created with a system UID (UID below UID_MIN,
+  home under /home).
+- Report (shared template): detail window off screen on phones, results with "; " inside
+  parentheses cut into rows, "Processes not from a package" label.
+
 ## 1.0.0
 
 First public release of HardenAudit for Linux.
