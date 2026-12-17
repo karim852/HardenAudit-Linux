@@ -48,6 +48,7 @@ sudo sh hardenaudit-linux.sh -q --no-lynis  # fast run
 
 - [Installation](#-installation)
 - [Running your first audit](#-running-your-first-audit)
+- [The console](#-the-console)
 - [The report](#-the-report)
 - [Demo report](#-demo-report)
 - [What is checked](#-what-is-checked)
@@ -99,34 +100,51 @@ On a server without git: copy the folder with `scp`, WinSCP or a USB stick.
 ## 🚀 Running your first audit
 
 1. Run `sudo sh hardenaudit-linux.sh` from the tool folder.
-2. Wait 1 to 5 minutes (Lynis takes most of it; it is stopped after `--lynis-timeout`).
+2. Wait 1 to 5 minutes (Lynis takes most of it; it is stopped after `--lynis-timeout`, 120000 s by default).
 3. Results go to `HardenAudit_results` next to the tool (or `$HOME/HardenAudit_results` if
-   that folder is read-only). On a desktop session the report opens in the browser; on a
-   server, copy the `.html` file to your workstation.
-
-```
-================================================================================
-  HardenAudit for Linux - analysis complete
-================================================================================
-  Host             : HOST-01 (Ubuntu 24.04.5 LTS)
-  Extended findings: 0 critical, 4 high, 3 medium, 2 low
-  Lynis baseline   : 36 / 249 tests with a warning or suggestion, hardening index 61/100, score 4.05 / 6
-  CIS compliance   : 66.7 %
-  Results folder   : HardenAudit_results
-  HTML report      : hardenaudit-linux_HOST-01_20261209-143513.html
-  Findings CSV     : hardenaudit-linux_HOST-01_20261209-143513_findings.csv
-  Data (JSON)      : hardenaudit-linux_HOST-01_20261209-143513_data.json
-  Pseudonym mapping: _mapping_KEEP_ON_SITE  (keep on site, never send it with the report)
-  CONFIDENTIAL: these files describe security weaknesses of the host.
-================================================================================
-```
+   that folder is read-only). On a desktop the report opens in the browser by itself, also under
+   `sudo` (it opens in your own session, never as root); on a server, copy the `.html` file to
+   your workstation.
 
 > **Only run it on hosts inside your authorized scope.** The outputs describe security
 > weaknesses of the host: handle them as confidential.
 
 ---
 
+## ⌨️ The console
+
+<p align="center">
+  <img src="docs/cli.gif" alt="HardenAudit for Linux console" width="100%">
+  <br><sub>A real run with <code>-p</code> (names pseudonymized). The Lynis part is sped up.</sub>
+</p>
+
+On a terminal the run is animated: a scanning beam with the elapsed time on the step in progress
+(Lynis shows the section it is testing), one line per collector with what it found, then each
+category with its counts and its High / Critical findings, and gauges that fill up at the end.
+When it finishes, **the report opens in the browser** when there is a desktop.
+
+- POSIX sh: tested with dash (Debian / Ubuntu), bash (RHEL / Rocky / Alma / Fedora / SUSE) and
+  BusyBox ash (Alpine). Unicode glyphs when your locale is UTF-8, ASCII otherwise; 24-bit colours
+  when the terminal announces them (`COLORTERM`), 256 colours otherwise.
+- Plain lines, as before, when the output is not a terminal (pipe, file, `cron`, Ansible), in CI,
+  with `TERM=dumb`, `NO_COLOR`, `HA_PLAIN=1` or `--plain`.
+- The report opens with `xdg-open`, `gio` or `sensible-browser`; under `sudo` it is opened in the
+  desktop session of the user who ran sudo (X11 or Wayland), never as root; WSL opens the Windows
+  browser. Not opened with `--no-open` or when there is no desktop (servers).
+- `Ctrl+C` stops the run cleanly: the terminal is restored and no partial report is written.
+
+<p align="center">
+  <img src="docs/cli.png" alt="End of a run" width="80%">
+</p>
+
+---
+
 ## 🖥️ The report
+
+<p align="center">
+  <img src="docs/summary.jpg" alt="Summary" width="100%">
+  <br><sub>Summary: open findings, Lynis baseline, CIS compliance, both scores and the context of the run.</sub>
+</p>
 
 <p align="center">
   <img src="docs/summary-dark.jpg" alt="Summary, dark theme" width="100%">
@@ -146,6 +164,24 @@ On a server without git: copy the folder with `scp`, WinSCP or a USB stick.
   <img src="docs/cis.jpg" alt="CIS Benchmark" width="49%">
   <br><sub>Inventories (here accounts and sudo rights) and the CIS view with the
   configuration detected for each check.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/baseline.jpg" alt="Lynis baseline" width="49%">
+  <img src="docs/processes.jpg" alt="Processes" width="49%">
+  <br><sub>The Lynis results (one row per test) and the running processes with what is flagged.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/ports.jpg" alt="Open ports" width="49%">
+  <img src="docs/logging.jpg" alt="Logging and detection" width="49%">
+  <br><sub>Listening ports with process and firewall exposure; logging, auditd, EDR and SIEM coverage.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/software.jpg" alt="Software" width="49%">
+  <img src="docs/mobile.jpg" alt="Phone layout" width="49%">
+  <br><sub>Installed software and end of life; the same report on a phone.</sub>
 </p>
 
 Every table can be sorted, filtered and exported to CSV; the report prints as a whole or
@@ -235,11 +271,12 @@ sudo sh hardenaudit-linux.sh [options]
 | `-p, --pseudonymize` | replace names, keep the mapping on site |
 | `-q, --quick` | skip the file system scan (world-writable, SUID / SGID, unowned) |
 | `--no-lynis` | do not run the Lynis baseline |
-| `--lynis-timeout N` | stop Lynis after N seconds (12000) |
+| `--lynis-timeout N` | stop Lynis after N seconds (120000) |
 | `--assume-host` | audit as a host even when container markers are found |
 | `--event-days N` | window for the event coverage (7) |
 | `--emit-canary` | write one test event (auth.notice, tag HardenAudit) to check SIEM collection |
-| `--no-open` | do not open the report |
+| `--no-open` | do not open the report in the browser at the end |
+| `--plain` | plain console lines instead of the animated console |
 
 Debug: `sudo HA_DEBUG=1 sh hardenaudit-linux.sh` copies the working files (raw data) to
 `HardenAudit_results/_debug_work`; delete them after use.

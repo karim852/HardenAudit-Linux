@@ -179,8 +179,9 @@ build_mapping() {
         _nb=$(printf '%s' "$_up" | cut -d. -f1); [ ${#_nb} -ge 3 ] && rec "$W/map.tsv" "$_nb" "DOMAIN"
     done
     for _sv in ${DIR_SERVERS:-}; do _h=$(printf '%s' "$_sv" | sed -E 's#^[a-z]+://##; s#[:/].*##'); [ -n "$_h" ] && [ "$_h" != _srv_ ] && rec "$W/map.tsv" "$_h" "dc.domain.example"; done
-    # human accounts (UID_MIN..59999), directory accounts seen on the host, accounts named in sudoers / admin lists
-    { awk -F: -v min="${UID_MIN:-1000}" '$3>=min && $3<60000 { print $1 }' /etc/passwd
+    # human accounts (UID_MIN..59999, and accounts below UID_MIN whose home is under /home: people
+    # created with a system UID), directory accounts seen on the host, accounts named in sudoers / admin lists
+    { awk -F: -v min="${UID_MIN:-1000}" '($3>=min && $3<60000) || ($3>0 && $3<min && $6 ~ /^\/home\//) { print $1 }' /etc/passwd
       awk -F '\t' '{ u=$1; sub(/^.*\\/,"",u); sub(/@.*/,"",u); print u }' "$W/dir_users.tsv" 2>/dev/null
       awk -F '\t' 'NR==FNR { split($0,a,":"); l[a[1]]=1; next } !($2 in l) && $2 !~ /^[0-9]+$/ { u=$2; sub(/^.*\\/,"",u); sub(/@.*/,"",u); print u }' /etc/passwd "$W/proc_users.tsv" 2>/dev/null
       awk -F '\t' '{ p=$2; sub(/^%/,"",p); if (p !~ /^(root|ALL)$/ && $2 !~ /^%/) print p }' "$W/sudoers.tsv" 2>/dev/null

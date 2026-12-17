@@ -232,7 +232,7 @@
       { title: "Summary", content: (function () {
           var d = el("div");
           d.appendChild(card([["Processes", String(PR.total || 0) + " (+ " + (PR.kernelThreads || 0) + " kernel threads, not listed)"], ["Flagged", String(list.filter(function (r) { return r.Flags && r.Flags !== "this audit"; }).length)],
-            ["Not installed by a package", String(list.filter(function (r) { return r.Executable && !r.Package && !r.Container; }).length)]]));
+            ["Processes not from a package", String(list.filter(function (r) { return r.Executable && !r.Package && !r.Container; }).length)]]));
           d.appendChild(dataTable([{ key: "User", title: "User" }, { key: "Count", title: "Processes", sortVal: function (r) { return Number(r.Count); } }, { key: "MemoryMB", title: "Memory (MB)", sortVal: function (r) { return Number(r.MemoryMB); } }], asArray(PR.byUser), { noDetail: true }));
           return d; })() },
       { title: "Running processes", content: tbl, note: "Snapshot taken at the start of the audit. Command lines are cut to 120 characters in the table: click a row for the full line (also in the CSV export). Secrets in command lines (password=, --token, mysql -p, user:password@ in URLs) are replaced by ***. Flags: deleted executable, user-writable or temporary folder, in-memory (memfd), reverse-shell or crypto-miner patterns, process named like a kernel thread." }
