@@ -34,7 +34,7 @@ HA_LOCALE="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"   # the auditor's locale, only to 
 LC_ALL=C; export LC_ALL
 PATH_ORIG=${PATH:-}
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}; export PATH
-VERSION="1.0.0"
+VERSION="1.1.0"
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=""; STALE_DAYS=45; PSEUDO=0; QUICK=0; NO_LYNIS=0; EVENT_DAYS=7; EVENT_MAX=300000; CANARY=0; NO_OPEN=0; ASSUME_HOST=0; PLAIN=0

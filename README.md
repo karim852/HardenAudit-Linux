@@ -80,8 +80,8 @@ Download **`HardenAudit-Linux-<version>.tar.gz`** (or `.zip`) from the
 [Releases](../../releases) page and check it against `SHA256SUMS.txt`.
 
 ```sh
-tar xzf HardenAudit-Linux-1.0.0.tar.gz
-cd HardenAudit-Linux-1.0.0
+tar xzf HardenAudit-Linux-1.1.0.tar.gz
+cd HardenAudit-Linux-1.1.0
 sudo sh hardenaudit-linux.sh
 ```
 

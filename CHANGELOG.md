@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Animated console: banner, scanning beam with elapsed time on the step in progress (Lynis shows
   the section it is testing), one line per collector with what it found, counts per category
