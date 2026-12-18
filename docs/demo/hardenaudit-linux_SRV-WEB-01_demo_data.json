@@ -11,7 +11,7 @@
   "arch": "x86_64",
   "isAdmin": true,
   "generated": "2026-12-09 10:15",
-  "toolVersion": "1.0.0",
+  "toolVersion": "1.1.0",
   "staleDays": 45,
   "pseudonymized": false,
   "demo": true,
