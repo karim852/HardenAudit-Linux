@@ -616,26 +616,44 @@ collect_shares() {
     done
 }
 
+fs_find() {
+    # fs_find MOUNTPOINT EXPRESSION...: find on one file system, without the pseudo file systems and
+    # without the image layers of the container engines (their programs are not those of the host).
+    _fm=$1; shift
+    T "$FS_TIMEOUT" find "$_fm" -xdev \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /snap \
+        -o -path /var/lib/docker -o -path /var/lib/containers -o -path /var/lib/containerd -o -path '/var/lib/rancher/*/agent/containerd' \) -prune -o "$@"
+}
+
+suid_list() {
+    # suid_list SCAN_FILE: SUID / SGID regular files of the whole scan (mode, owner, group, path).
+    awk -F '\t' '$4 ~ /regular/ && ($1 ~ /^[2-7][0-7][0-7][0-7]$/) { print $1 "\t" $2 "\t" $3 "\t" $5 }' "$1"
+}
+
 collect_fsscan() {
     : > "$W/fsscan.raw"; : > "$W/fsscan.tsv"; : > "$W/unowned.tsv"; : > "$W/suid.tsv"; FS_SCANNED=no
     [ "$QUICK" = 1 ] && { err "Permissions" "Quick mode: file system scan (world-writable, SUID/SGID, unowned files) skipped."; return 0; }
     have find || { err "Permissions" "find (findutils) is not installed: file system scan (world-writable, SUID/SGID, unowned files) skipped."; return 0; }
-    _mps=$(awk '$3 ~ /^(ext[234]|xfs|btrfs|zfs|f2fs|jfs|reiserfs|overlay)$/ { print $2 }' /proc/mounts 2>/dev/null | awk '!s[$0]++' | grep -vE '^/(proc|sys|dev|run|snap|var/lib/(docker|containers))(/|$)')
+    _mps=$(awk '$3 ~ /^(ext[234]|xfs|btrfs|zfs|f2fs|jfs|reiserfs|overlay)$/ { print $2 }' /proc/mounts 2>/dev/null | awk '!s[$0]++' | grep -vE '^/(proc|sys|dev|run|snap|var/lib/(docker|containers|containerd))(/|$)')
     [ -n "$_mps" ] || _mps=/
     say "Scanning file systems: $(echo $_mps | tr '\n' ' ')"
     for _mp in $_mps; do
-        T "$FS_TIMEOUT" find "$_mp" -xdev \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /snap -o -path /var/lib/docker -o -path /var/lib/containers \) -prune -o \
-            ! -type l \( -perm -0002 -o -perm -4000 -o -perm -2000 \) -exec stat -c '%a	%U	%G	%F	%n' {} + 2>/dev/null >> "$W/fsscan.raw"
+        fs_find "$_mp" ! -type l \( -perm -0002 -o -perm -4000 -o -perm -2000 \) -exec stat -c '%a	%U	%G	%F	%n' {} + 2>/dev/null >> "$W/fsscan.raw"
         [ $? = 124 ] && err "Permissions" "File system scan of $_mp stopped after ${FS_TIMEOUT}s: results are partial."
         if find / -maxdepth 0 -nouser >/dev/null 2>&1; then
-            T "$FS_TIMEOUT" find "$_mp" -xdev \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /snap -o -path /var/lib/docker -o -path /var/lib/containers \) -prune -o \( -nouser -o -nogroup \) -print 2>/dev/null | head -500 >> "$W/unowned.tsv"
+            fs_find "$_mp" \( -nouser -o -nogroup \) -print 2>/dev/null | head -500 >> "$W/unowned.tsv"
         fi
     done
     head -n 20000 "$W/fsscan.raw" > "$W/fsscan.tsv"
+    _fsn=$(wc -l < "$W/fsscan.raw" | tr -d ' ')
+    [ "$_fsn" -gt 20000 ] && err "Permissions" "$_fsn world-writable, SUID or SGID entries found: the world-writable list is limited to the first 20,000 entries (SUID / SGID programs are all kept)."
     FS_SCANNED=yes
-    # SUID / SGID with owning package
+    # SUID / SGID with owning package, from the full scan: thousands of world-writable files must not
+    # push a SUID program out of the list.
     : > "$W/suid.tsv"
-    awk -F '\t' '$4 ~ /regular/ && ($1 ~ /^[2-7][0-7][0-7][0-7]$/) { print $1 "\t" $2 "\t" $3 "\t" $5 }' "$W/fsscan.tsv" | head -300 |
+    suid_list "$W/fsscan.raw" > "$W/suid.raw"
+    _fsn=$(wc -l < "$W/suid.raw" | tr -d ' ')
+    [ "$_fsn" -gt 1000 ] && err "Permissions" "$_fsn SUID / SGID programs found: only the first 1,000 are listed."
+    head -n 1000 "$W/suid.raw" |
     while IFS="$TAB" read -r _m _o _g _p; do
         _own=""
         # merged /usr: the package database may register /bin/x for /usr/bin/x (and the reverse)

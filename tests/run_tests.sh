@@ -351,6 +351,14 @@ eq "SIEM: running with a destination" Passed "$(printf 'rsyslog\tyes\t/etc/rsysl
 eq "SIEM: agent without readable configuration" Passed "$(: | siem "$(printf 'Elastic Agent\tLog forwarder / SIEM\tRunning\t/opt/Elastic/Agent')" | cut -d'|' -f1)"
 eq "SIEM: nothing" High "$(: | siem | cut -d'|' -f1)"
 
+# ------------------------------------------------------------------ SUID / SGID scan
+setup
+awk 'BEGIN { for (i=0;i<20500;i++) print "666\troot\troot\tregular file\t/srv/f" i
+    print "4755\troot\troot\tregular file\t/usr/local/bin/backdoor"; print "2755\troot\tmail\tregular file\t/usr/bin/x y"
+    print "2775\troot\troot\tdirectory\t/srv/d"; print "1777\troot\troot\tdirectory\t/tmp" }' > "$W/scan.raw"
+eq "SUID programs kept after 20,000 world-writable files" "4755 root root /usr/local/bin/backdoor|2755 root mail /usr/bin/x y|" \
+    "$(suid_list "$W/scan.raw" 2>/dev/null | tr '\t\n' ' |')"
+
 # ------------------------------------------------------------------ pseudonyms
 setup
 printf 'web\tUSER-01\napps\tUSER-02\nHigh\tUSER-03\nsrv\tHOST-01\nsrv-db\tHOST-02\nUSER\tUSER-04\n20231234\tUSER-05\nana\tUSER-06\n' > "$W/map.tsv"

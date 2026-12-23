@@ -19,6 +19,10 @@ mkdir -p /home/aliceseed /home/apps; chown 50002:62002 /home/aliceseed; chown 50
 [ -e /etc/sudoers ] || { echo 'root ALL=(ALL:ALL) ALL' > /etc/sudoers; chmod 440 /etc/sudoers; }
 mkdir -p /etc/sudoers.d; echo '%devopsseed ALL=(ALL:ALL) ALL' > /etc/sudoers.d/haseed; chmod 440 /etc/sudoers.d/haseed
 cp /bin/true /usr/local/bin/ha_sgid_seed 2>/dev/null || cp /bin/busybox /usr/local/bin/ha_sgid_seed; chmod 2755 /usr/local/bin/ha_sgid_seed
+# a container image layer: its SUID programs are not those of the host
+mkdir -p /var/lib/containerd/ha_seed_layer && cp /usr/local/bin/ha_sgid_seed /var/lib/containerd/ha_seed_layer/ha_layer_suid && chmod 4755 /var/lib/containerd/ha_seed_layer/ha_layer_suid
+# more world-writable files than the scan list keeps, first in the scan: a SUID program must not be lost
+mkdir -p /opt/ha_seed_ww && (cd /opt/ha_seed_ww && awk 'BEGIN { for (i=0;i<20500;i++) print "f" i }' | xargs touch && find . -type f -exec chmod 666 {} +)
 # SSH guesses as OpenSSH 9.8+ logs them (read when there is no journal)
 mkdir -p /var/log; _i=0; while [ $_i -lt 7 ]; do echo "Dec 23 10:00:0$_i srv sshd-session[90$_i]: Failed password for root from 203.0.113.77 port 4000 ssh2"; _i=$((_i + 1)); done >> /var/log/auth.log
 command -v logger >/dev/null 2>&1 && logger -p auth.info -t sshd-session "Failed password for root from 203.0.113.77 port 4000 ssh2" 2>/dev/null

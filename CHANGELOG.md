@@ -20,7 +20,9 @@ Fixes of wrong results. Run the audit again on hosts audited with 1.1.0: some fi
 - **HA-5005 / CIS 6.03**: a forwarder that is stopped or has no destination no longer counts as log collection.
 - **`-p`**: names are replaced in the collected values only. An account called `apps`, `time` or `web` no longer
   damages the report.
-- **HA-4005**: SGID-only programs are reviewed too.
+- **HA-4005**: SGID-only programs are reviewed too. On a host with more than 20,000 world-writable files, SUID
+  programs could be missing from the list without a warning. The image layers of containerd and k3s are no
+  longer mixed with the programs of the host (Docker and Podman were already left out).
 - **HA-3003**: no permanent "reboot pending" on Alpine and Arch.
 - **HA-3001**: on dnf systems whose repositories publish no security advisories, the report no longer says
   "no security update".

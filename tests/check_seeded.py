@@ -39,6 +39,9 @@ check("ssh -i is not a reverse shell", "ssh -i" not in F["HA-2201"]["Result"], F
 cmd = [p["CommandLine"] for p in inv["processes"]["list"]]
 check("command line kept, secret masked", any("sshpass -p *** ssh root@10.0.0.5" in c and "curl -u admin:***" in c for c in cmd), [c for c in cmd if "sshpass" in c])
 if inv["perms"]["scanned"]:
+    paths = [s["Path"] for s in inv["perms"]["suid"]]
+    check("container layers not mixed with the host", not any("ha_layer_suid" in p for p in paths), paths[:5])
+    check("cut world-writable list is announced", any("20,000" in str(e) for e in data["errors"]), data["errors"])
     check("SGID file reviewed", any(s["Path"].endswith("/ha_sgid_seed") for s in inv["perms"]["suid"]), len(inv["perms"]["suid"]))
 if inv["logging"]["coverageSource"]:
     check("sshd-session failures counted", "203.0.113.77 (" in F["HA-5011"]["Result"], F["HA-5011"]["Result"])
