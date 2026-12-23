@@ -34,7 +34,7 @@ HA_LOCALE="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"   # the auditor's locale, only to 
 LC_ALL=C; export LC_ALL
 PATH_ORIG=${PATH:-}
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}; export PATH
-VERSION="1.1.0"
+VERSION="1.1.1"
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=""; STALE_DAYS=45; PSEUDO=0; QUICK=0; NO_LYNIS=0; EVENT_DAYS=7; EVENT_MAX=300000; CANARY=0; NO_OPEN=0; ASSUME_HOST=0; PLAIN=0
@@ -171,11 +171,10 @@ build_kv
 HOST_LABEL=$HOSTNAME_S; [ "$PSEUDO" = 1 ] && HOST_LABEL="HOST-01"
 BASE="hardenaudit-linux_${HOST_LABEL}_${STAMP}"
 ui_step "Writing the report"
+[ "$PSEUDO" = 1 ] && { build_mapping; MAPF="$W/map.tsv"; }
 write_json "$W/data.json"
 write_csv "$W/findings.csv"
 if [ "$PSEUDO" = 1 ]; then
-    build_mapping
-    apply_mapping "$W/data.json"; apply_mapping "$W/findings.csv"
     MAPDIR="$OUT/_mapping_KEEP_ON_SITE"; mkdir -p "$MAPDIR"
     { printf 'Original;Pseudonym\n'; awk -F '\t' '{ print $1 ";" $2 }' "$W/map.tsv"; } > "$MAPDIR/mapping_${STAMP}.csv"
 fi

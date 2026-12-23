@@ -13,16 +13,16 @@ eol_info() {  # prints "YYYY-MM-DD;label" for the OS release, empty when unknown
     _v=$OS_VER
     case "$OS_ID" in
         ubuntu) case "$_v" in 12.04) echo "2017-04-28;standard support";; 14.04) echo "2019-04-30;standard support";; 16.04) echo "2021-04-30;standard support";; 18.04) echo "2023-05-31;standard support";; 20.04) echo "2025-05-31;standard support";;
-                22.04) echo "2027-06-30;standard support";; 24.04) echo "2029-05-31;standard support";; 23.04) echo "2024-01-25;interim release support";; 23.10) echo "2024-07-11;interim release support";;
-                24.10) echo "2025-07-10;interim release support";; 25.04) echo "2026-01-15;interim release support";; 25.10) echo "2026-07-09;interim release support";; esac ;;
+                22.04) echo "2027-06-30;standard support";; 24.04) echo "2029-05-31;standard support";; 26.04) echo "2031-05-29;standard support";; 23.04) echo "2024-01-25;interim release support";; 23.10) echo "2024-07-11;interim release support";;
+                24.10) echo "2025-07-10;interim release support";; 25.04) echo "2026-01-15;interim release support";; 25.10) echo "2026-07-09;interim release support";; 26.10) echo "2027-07-15;interim release support";; esac ;;
         debian) case "${_v%%.*}" in 6) echo "2016-02-29;LTS";; 7) echo "2018-05-31;LTS";; 8) echo "2020-06-30;LTS";; 9) echo "2022-06-30;LTS";; 10) echo "2024-06-30;LTS";; 11) echo "2026-08-31;LTS";; 12) echo "2028-06-30;LTS";; 13) echo "2030-06-30;LTS";; esac ;;
         rhel|rocky|almalinux|ol|eurolinux|circle) case "${_v%%.*}" in 5) echo "2017-03-31;maintenance support";; 6) echo "2020-11-30;maintenance support";; 7) echo "2024-06-30;maintenance support";; 8) echo "2029-05-31;maintenance support";; 9) echo "2032-05-31;maintenance support";; 10) echo "2035-05-31;maintenance support";; esac ;;
-        centos) case "${_v%%.*}" in 6) echo "2020-11-30;support";; 7) echo "2024-06-30;support";; 8) case "$OS_NAME" in *Stream*) echo "2024-05-31;CentOS Stream support";; *) echo "2021-12-31;support";; esac ;; 9) echo "2027-05-31;CentOS Stream support";; esac ;;
+        centos) case "${_v%%.*}" in 6) echo "2020-11-30;support";; 7) echo "2024-06-30;support";; 8) case "$OS_NAME" in *Stream*) echo "2024-05-31;CentOS Stream support";; *) echo "2021-12-31;support";; esac ;; 9) echo "2027-05-31;CentOS Stream support";; 10) echo "2030-05-31;CentOS Stream support";; esac ;;
         alpine) _m=$(printf '%s' "$_v" | cut -d. -f1,2); case "$_m" in 3.14) echo "2023-05-01;security support";; 3.15) echo "2023-11-01;security support";; 3.16) echo "2024-05-23;security support";; 3.17) echo "2024-11-22;security support";;
-                3.18) echo "2025-05-09;security support";; 3.19) echo "2025-11-01;security support";; 3.20) echo "2026-04-01;security support";; 3.21) echo "2026-11-01;security support";; 3.22) echo "2027-05-01;security support";; 3.23) echo "2027-11-01;security support";; esac ;;
-        fedora) case "$_v" in 3[0-7]) echo "2023-11-14;support";; 38) echo "2024-05-21;support";; 39) echo "2024-11-26;support";; 40) echo "2025-05-13;support";; 41) echo "2025-12-15;support";; 42) echo "2026-05-13;support (date approximate)";; 43) echo "2026-12-09;support (date approximate)";; 44) echo "2027-05-19;support (date approximate)";; esac ;;
-        opensuse-leap) case "$_v" in 15.4) echo "2023-12-31;support";; 15.5) echo "2024-12-31;support";; 15.6) echo "2026-04-30;support (date approximate)";; 16.0) echo "2027-10-31;support (date approximate)";; esac ;;
-        sles|sled) case "$_v" in 11.*) echo "2019-03-31;general support";; 12.[0-4]*) echo "2021-06-30;general support";; 12.5) echo "2024-10-31;general support";; 15|15.[0-3]) echo "2022-12-31;general support";; 15.4) echo "2023-12-31;general support";; 15.5) echo "2024-12-31;general support";; 15.6) echo "2025-12-31;general support (date approximate)";; esac ;;
+                3.18) echo "2025-05-09;security support";; 3.19) echo "2025-11-01;security support";; 3.20) echo "2026-04-01;security support";; 3.21) echo "2026-11-01;security support";; 3.22) echo "2027-05-01;security support";; 3.23) echo "2027-11-01;security support";; 3.24) echo "2028-06-01;security support";; 3.25) echo "2028-11-01;security support";; esac ;;
+        fedora) case "$_v" in 3[0-7]) echo "2023-11-14;support";; 38) echo "2024-05-21;support";; 39) echo "2024-11-26;support";; 40) echo "2025-05-13;support";; 41) echo "2025-12-15;support";; 42) echo "2026-05-27;support";; 43) echo "2026-12-02;support";; 44) echo "2027-06-02;support";; 45) echo "2027-12-08;support (date approximate)";; esac ;;
+        opensuse-leap) case "$_v" in 15.4) echo "2023-12-31;support";; 15.5) echo "2024-12-31;support";; 15.6) echo "2026-04-30;support";; 16.0) echo "2027-10-31;support (date approximate)";; 16.1) echo "2028-11-30;support (date approximate)";; esac ;;
+        sles|sled) case "$_v" in 11.*) echo "2019-03-31;general support";; 12.[0-4]*) echo "2021-06-30;general support";; 12.5) echo "2024-10-31;general support";; 15|15.[0-3]) echo "2022-12-31;general support";; 15.4) echo "2023-12-31;general support";; 15.5) echo "2024-12-31;general support";; 15.6) echo "2025-12-31;general support";; 15.7) echo "2031-07-31;general support";; 16.0) echo "2027-11-30;general support";; 16.1) echo "2028-11-30;general support";; esac ;;
         linuxmint) case "${_v%%.*}" in 19) echo "2023-04-30;support";; 20) echo "2025-04-30;support";; 21) echo "2027-04-30;support";; 22) echo "2029-04-30;support";; esac ;;
         amzn) case "$_v" in 2) echo "2026-06-30;support";; 2023) echo "2029-06-30;support";; esac ;;
     esac
@@ -185,7 +185,9 @@ run_findings() {
     grep -rqsiE '(^|[^a-z])els([^a-z]|$)|extended[ _-]?life|-eus-' /etc/yum.repos.d/ 2>/dev/null && OS_EXT="Extended support repository configured (ELS / EUS)"
     ls /etc/zypp/repos.d/ 2>/dev/null | grep -qi ltss && OS_EXT="SUSE LTSS repository configured"
     OS_EOL_STATUS=unknown; OS_EOL_DATE=$_eold; OS_EOL_LABEL=$_eoll; OS_EOL_LEFT=""
-    if [ -z "$_eol" ]; then _sev=Info; _r="$OS_PRETTY: end-of-life date not in the built-in table; check it manually"
+    case "$OS_ID" in kali|arch|opensuse-tumbleweed|gentoo|void|manjaro|cachyos|endeavouros) _roll=1 ;; *) _roll=0 ;; esac
+    if [ -z "$_eol" ] && [ $_roll = 1 ]; then _sev=Info; _r="$OS_PRETTY: rolling release, no end-of-life date; supported as long as it is updated regularly (see HA-3002)"
+    elif [ -z "$_eol" ]; then _sev=Info; _r="$OS_PRETTY: end-of-life date not in the built-in table; check it manually"
     else
         _ee=$(epoch_of "$_eold"); _left=$(( (${_ee:-0} - NOW_EPOCH) / 86400 )); OS_EOL_LEFT=$_left
         if [ "$_left" -lt 0 ]; then OS_EOL_STATUS=eol
@@ -346,10 +348,15 @@ run_findings() {
         "Volatile logs disappear at reboot, often right when an incident must be analysed." \
         "Set Storage=persistent in journald.conf (or run rsyslog) and size SystemMaxUse / logrotate for the retention policy." \
         "ISO 27002:2022 8.15; CIS Controls v8 8.3" "journalctl --disk-usage; journald.conf."
-    _fw=$(awk -F '\t' '{ print $1 " -> " $4 }' "$W/fwd.tsv" | joinl 5)
+    # a forwarder counts when it runs and has a destination: a configuration file alone sends nothing
+    _fw=$(awk -F '\t' '$2=="yes" && $4!="" && $4 !~ /^not found/ { print $1 " -> " $4 }' "$W/fwd.tsv" | joinl 5)
+    _fwoff=$(awk -F '\t' '$2!="yes" { print $1 " (" $3 ")" }' "$W/fwd.tsv" | joinl 5)
+    _fwnod=$(awk -F '\t' '$2=="yes" && ($4=="" || $4 ~ /^not found/) { print $1 " (" $3 ")" }' "$W/fwd.tsv" | joinl 5)
     _ag=$(awk -F '\t' '$2 ~ /SIEM/ && $3=="Running" { print $1 }' "$W/agents.tsv" | joinl 5)
     _edr=$(awk -F '\t' '$2=="EDR / AV" && $3=="Running" { print $1 }' "$W/agents.tsv" | joinl 5)
-    if [ -n "$_fw" ] || [ -n "$_ag" ]; then _sev=Passed; _r="${_fw:+Remote: $_fw}${_fw:+${_ag:+; }}${_ag:+Agent(s): $_ag}"
+    if [ -n "$_fw" ] || { [ -n "$_ag" ] && [ -z "$_fwnod" ]; }; then _sev=Passed; _r="${_fw:+Remote: $_fw}${_fw:+${_ag:+; }}${_ag:+Agent(s): $_ag}"
+    elif [ -n "$_fwnod" ]; then _sev=Low; _r="Agent running but no destination found in its configuration: $_fwnod. Confirm in the SIEM that this host sends events"
+    elif [ -n "$_fwoff" ]; then _sev=High; _r="Forwarder configured but not running: $_fwoff: logs stay on the host${_edr:+; EDR telemetry only: $_edr}"
     elif [ -n "$_edr" ]; then _sev=Medium; _r="No log forwarding; only EDR telemetry: $_edr"
     else _sev=High; _r="No remote syslog, journal upload or SIEM agent found: logs stay on the host"; fi
     finding HA-5005 "$LG" "Central collection of logs (SIEM)" $_sev "$_r" "auth, syslog / journal and audit logs forwarded in near real time to a SIEM" \
@@ -404,9 +411,10 @@ run_findings() {
         "Check the logging configuration (rsyslog auth facility, journald, sshd LogLevel) and the forwarding filters." \
         "ISO 27002:2022 8.15, 8.16; CIS Controls v8 8.2, 8.5" "Sample of each event type in the SIEM." \
         "An event marked 'none in window' can simply be rare (no sudo use, no account change); it is not proof of a gap."
-    _bf=$(grep -cE 'sshd(\[[0-9]+\])?: (Failed password|Invalid user)' "$W/events.txt" 2>/dev/null); _bf=${_bf:-0}
+    # OpenSSH 9.8 and later log the sessions as "sshd-session"
+    _bf=$(grep -cE 'sshd(-session|-auth)?(\[[0-9]+\])?: (Failed password|Invalid user)' "$W/events.txt" 2>/dev/null); _bf=${_bf:-0}
     if [ "$_bf" -gt 0 ]; then
-        _top=$(grep -E 'sshd(\[[0-9]+\])?: (Failed password|Invalid user)' "$W/events.txt" | grep -oE 'from [0-9a-fA-F.:]+' | sort | uniq -c | sort -rn | head -5 | awk '{ print $3 " (" $1 ")" }' | joinl 5)
+        _top=$(grep -E 'sshd(-session|-auth)?(\[[0-9]+\])?: (Failed password|Invalid user)' "$W/events.txt" | grep -oE 'from [0-9a-fA-F.:]+' | sort | uniq -c | sort -rn | head -5 | awk '{ print $3 " (" $1 ")" }' | joinl 5)
         [ "$_bf" -gt 1000 ] && _sev=Medium || _sev=Info
         _r="$_bf failed SSH logon(s); top sources: $_top"
     else _sev=Passed; _r="No failed SSH logon in the logs read"; fi

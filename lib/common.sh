@@ -116,27 +116,58 @@ cfg_val() {  # cfg_val KEY file...
 }
 
 # ---------------- JSON ----------------
+# Pseudonymisation (-p): names are replaced in collected VALUES while the JSON / CSV is written, never in
+# key names or in the fixed vocabulary of the report (type "e" below, jraw). $W/map.tsv = name<TAB>pseudonym;
+# MAPF is empty without -p. A replaced name becomes a marker (digits 0-4 written as \003-\007 between \001
+# and \002) until every name was looked up, so a pseudonym is never replaced in turn.
+MAPF=""
+AWK_MAP='
+    function map_load(f,   l, a, i, j, t, k, c) {
+        mapn = 0; if (f == "") return
+        while ((getline l < f) > 0) { split(l, a, "\t"); if (length(a[1]) < 2) continue; mapn++; mapo[mapn] = a[1]; mapp[mapn] = a[2] }
+        close(f)
+        for (i = 1; i <= mapn; i++) for (j = i + 1; j <= mapn; j++) if (length(mapo[j]) > length(mapo[i])) { t = mapo[i]; mapo[i] = mapo[j]; mapo[j] = t; t = mapp[i]; mapp[i] = mapp[j]; mapp[j] = t }
+        for (i = 1; i <= mapn; i++) { t = ""; k = i; do { c = k % 5; t = sprintf("%c", 3 + c) t; k = int(k / 5) } while (k > 0); mapm[i] = "\001" t "\002"; mapi[mapm[i]] = i } }
+    function map_bnd(c) { return c == "" || c !~ /[A-Za-z0-9_-]/ }
+    function map(s,   i, k, o, r, L, b, a, m) {
+        if (!mapn || s == "") return s
+        gsub(/[\001-\007]/, " ", s); m = 0
+        for (i = 1; i <= mapn; i++) {
+            if (!index(s, mapo[i])) continue
+            o = ""; r = s; L = length(mapo[i])
+            while ((k = index(r, mapo[i])) > 0) {
+                b = (k > 1) ? substr(r, k - 1, 1) : substr(o, length(o), 1); a = substr(r, k + L, 1)
+                if (map_bnd(b) && map_bnd(a)) { o = o substr(r, 1, k - 1) mapm[i]; m = 1 } else o = o substr(r, 1, k - 1 + L)
+                r = substr(r, k + L) }
+            s = o r }
+        if (!m) return s
+        o = ""
+        while (match(s, /\001[\003-\007]+\002/)) { o = o substr(s, 1, RSTART - 1) mapp[mapi[substr(s, RSTART, RLENGTH)]]; s = substr(s, RSTART + RLENGTH) }
+        return o s }
+'
 # js STRING -> JSON-escaped string without quotes ("<" escaped so it is safe inside <script>)
 js() {
-    printf '%s' "$1" | awk 'function esc(s,   o, i, c) { o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s } BEGIN { ORS="" } { if (NR>1) printf " "; printf "%s", esc($0) }'
+    printf '%s' "$1" | awk -v mapf="$MAPF" "$AWK_MAP"'function esc(s,   o, i, c) { o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s } BEGIN { ORS=""; map_load(mapf) } { if (NR>1) printf " "; printf "%s", esc(map($0)) }'
 }
 jstr() { printf '"%s"' "$(js "$1")"; }
+jraw() { printf '"%s"' "$(MAPF=""; js "$1")"; }   # fixed vocabulary: never pseudonymised
 jnum() { case "$1" in ''|*[!0-9.-]*|*.*.*|-) printf null ;; *) printf '%s' "$1" | awk '{ if ($0 ~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/) printf "%s", $0; else printf "%d", $0+0 }' ;; esac; }
 jbool() { case "$1" in 1|true|True|yes|Yes|Y|on) printf true ;; 0|false|False|no|No|N|off) printf false ;; *) printf null ;; esac; }
 
 # tsvjson FILE "Name:s,Count:n,Enabled:b,Items:l" -> JSON array of objects
-#   s = string, n = number (else null), b = boolean (else null), l = list split on "|"
+#   s = string (pseudonymised with -p), e = fixed vocabulary or audit text (never pseudonymised),
+#   n = number (else null), b = boolean (else null), l = list split on "|" (pseudonymised with -p)
 tsvjson() {
     if [ ! -s "$1" ]; then printf '[]'; return; fi
-    awk -F '\t' -v spec="$2" '
+    awk -F '\t' -v spec="$2" -v mapf="$MAPF" "$AWK_MAP"'
     function esc(s,   o, i, c) { o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s }
     function val(t, v,   n, a, i, o) {
         if (t == "n") return (v ~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/) ? v : "null"
         if (t == "b") { if (v ~ /^(1|true|True|yes|Yes|Y|on)$/) return "true"; if (v ~ /^(0|false|False|no|No|N|off)$/) return "false"; return "null" }
-        if (t == "l") { if (v == "") return "[]"; n = split(v, a, "|"); o = "["; for (i = 1; i <= n; i++) o = o (i > 1 ? "," : "") "\"" esc(a[i]) "\""; return o "]" }
-        return "\"" esc(v) "\""
+        if (t == "l") { if (v == "") return "[]"; n = split(v, a, "|"); o = "["; for (i = 1; i <= n; i++) o = o (i > 1 ? "," : "") "\"" esc(map(a[i])) "\""; return o "]" }
+        return "\"" esc(t == "e" ? v : map(v)) "\""
     }
-    BEGIN { nf = split(spec, s, ","); for (i = 1; i <= nf; i++) { split(s[i], p, ":"); name[i] = p[1]; typ[i] = p[2] } printf "[" }
+    BEGIN { nf = split(spec, s, ","); for (i = 1; i <= nf; i++) { split(s[i], p, ":"); name[i] = p[1]; typ[i] = p[2] } map_load(mapf); printf "[" }
     {
         printf "%s{", (NR > 1 ? "," : "")
         for (i = 1; i <= nf; i++) printf "%s\"%s\":%s", (i > 1 ? "," : ""), name[i], val(typ[i], $i)

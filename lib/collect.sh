@@ -72,7 +72,8 @@ collect_procs() {
         _cg=$(cat "$_d/cgroup" 2>/dev/null)
         _unit=$(printf '%s\n' "$_cg" | sed -n 's#.*/\([^/]*\.service\).*#\1#p' | head -1)
         _ctr=no; case "$_cg" in *docker*|*containerd*|*kubepods*|*libpod*|*/lxc/*|*lxc.payload*|*machine.slice*) _ctr=yes ;; esac
-        _cmd=$(tr '\000' ' ' < "$_d/cmdline" 2>/dev/null | cut -c1-400)
+        # arguments stay separated by \001 until redact_procs has masked the secrets
+        _cmd=$(tr '\000\t\r\n' '\001   ' < "$_d/cmdline" 2>/dev/null | cut -c1-1500)
         _kt=no; [ -z "$_exe" ] && [ -z "$_cmd" ] && _kt=yes
         _state=$(printf '%s' "$_st" | cut -f1); _ppid=$(printf '%s' "$_st" | cut -f2); _start=$(printf '%s' "$_st" | cut -f3); _rss=$(printf '%s' "$_st" | cut -f4)
         rec "$W/procs.tsv" "$_pid" "$_comm" "$_exe" "$_uid" "$_unit" "$_cmd" "$_ppid" "$_rss" "$_start" "$_del" "$_state" "$_ctr" "$_kt"
@@ -122,7 +123,7 @@ collect_accounts() {
     fi
 
     # admin groups and sudoers rules
-    ADMIN_GROUPS="sudo wheel admin"
+    ADMIN_GROUPS="sudo wheel"   # only used when the sudoers files cannot be read
     _sudo_files=""
     if [ -r /etc/sudoers ]; then
         _sudo_files="/etc/sudoers"
@@ -133,6 +134,9 @@ collect_accounts() {
                 /^#/ && !/^#include/ { next } /^$/ { next }
                 /^(Defaults|Cmnd_Alias|User_Alias|Host_Alias|Runas_Alias|@include|#include)/ { next }
                 { line=$0; while (line ~ /\\$/ && (getline nx) > 0) { sub(/\\$/,"",line); line=line " " nx }
+                  gsub(/[ \t]+/, " ", line)   # rules are often written with tabs, which would split the record
+                  sub(/ #([^0-9].*)?$/, "", line); sub(/ $/, "", line)
+                  i=index(line,"="); if (i) { p=substr(line,1,i-1); gsub(/[ \t]*,[ \t]*/,",",p); line=p substr(line,i) }
                   p=line; gsub(/\\[ \t]/, "\001", p); sub(/[[:space:]].*/,"",p); gsub(/\001/, " ", p); np=(line ~ /NOPASSWD/) ? "yes" : "no"; all=(line ~ /=[[:space:]]*(\([^)]*\)[[:space:]]*)?([A-Z_]+:[[:space:]]*)*ALL[[:space:]]*$/) ? "yes" : "no"
                   print f "\t" p "\t" line "\t" np "\t" all }' >> "$W/sudoers.tsv"
         done
@@ -142,6 +146,7 @@ collect_accounts() {
         [ -e /etc/sudoers ] && err "Accounts" "/etc/sudoers not readable (run as root): sudo rules not collected."
     fi
     cfg_cat $_sudo_files > "$W/sudoers.cfg" 2>/dev/null
+    sudo_admins
 
     # authorized keys file patterns from sshd (default .ssh/authorized_keys .ssh/authorized_keys2)
     _akf=$(sshget authorizedkeysfile); [ -n "$_akf" ] || _akf=".ssh/authorized_keys .ssh/authorized_keys2"
@@ -170,12 +175,18 @@ collect_accounts() {
         _grps=$(awk -F: -v u="$_n" -v g="$_gid" '$3==g { pg=$1 } { n=split($4,m,","); for (i=1;i<=n;i++) if (m[i]==u) o=o (o?"|":"") $1 } END { if (pg!="") o=pg (o?"|"o:""); print o }' /etc/group 2>/dev/null)
         _adm=no; _via=""
         [ "$_uid" = 0 ] && { _adm=yes; _via="UID 0"; }
-        for _ag in $ADMIN_GROUPS; do
-            case "|$_grps|" in *"|$_ag|"*)
-                if grep -qE "^%$_ag[[:space:]]" "$W/sudoers.cfg" 2>/dev/null || { [ "$SUDOERS_OK" = 0 ] && [ "$_ag" != admin ]; }; then _adm=yes; _via="${_via:+$_via, }group $_ag"; fi ;;
-            esac
-        done
-        if awk -F '\t' -v u="$_n" '$2==u && $5=="yes" { f=1 } END { exit !f }' "$W/sudoers.tsv" 2>/dev/null; then _adm=yes; _via="${_via:+$_via, }sudoers rule"; fi
+        if [ "$_uid" = 0 ]; then :
+        elif [ "$SUDOERS_OK" = 1 ]; then
+            # any group (or user) that a sudoers rule lets run every command as root
+            _sv=$(awk -F '\t' -v u="$_n" -v id="$_uid" -v g="$_grps" '
+                BEGIN { n=split(g, a, "|"); for (i=1;i<=n;i++) m[a[i]]=1 }
+                $1=="group" && ($2 in m) && !s[$2]++ { o=o (o?", ":"") "group " $2 }
+                $1=="user" && ($2==u || $2=="#" id) { r=1 }
+                END { print o (r ? (o?", ":"") "sudoers rule" : "") }' "$W/sudo_admins.tsv")
+            [ -n "$_sv" ] && { _adm=yes; _via="${_via:+$_via, }$_sv"; }
+        else
+            for _ag in $ADMIN_GROUPS; do case "|$_grps|" in *"|$_ag|"*) _adm=yes; _via="${_via:+$_via, }group $_ag" ;; esac; done
+        fi
         [ "$_adm" = yes ] && rec "$W/admins.tsv" "$_n" "$_uid" "$_via" "$_inter"
         # last login
         _ll=""; _lle=""; _lld=""
@@ -202,6 +213,34 @@ collect_accounts() {
         _sys=no; [ "$_uid" -lt "${UID_MIN:-1000}" ] 2>/dev/null && [ "$_uid" != 0 ] && _sys=yes
         rec "$W/accounts.tsv" "$_n" "$_uid" "$_gid" "$_shell" "$_home" "$_inter" "$_pst" "$_locked" "$_adm" "$_ll" "$_lld" "$_lchgd" "$_age" "$_max" "$_grps" "$_keys" "$_sys"
     done < /etc/passwd
+}
+
+# Users and groups that a sudoers rule lets run every command as root -> sudo_admins.tsv (user|group, name).
+# User_Alias lists, "%#gid" and quoted names ("%domain admins") are resolved; rules limited to another
+# account ("(postgres) ALL") do not make an administrator.
+sudo_admins() {  # [GROUP_FILE]
+    awk -F '\t' '
+        function unq(s) { gsub(/"/, "", s); gsub(/\\ /, " ", s); return s }
+        function add(t, d,   n, a, i) {
+            sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t); if (t == "" || t ~ /^!/ || d > 6) return
+            if (t in alias) { n=split(alias[t], a, ","); for (i=1;i<=n;i++) add(a[i], d+1); return }
+            t=unq(t)
+            if (t ~ /^%#/) { t=substr(t,3); if (t in gname) print "group\t" gname[t]; return }
+            if (t ~ /^%/) { sub(/^%:?/, "", t); print "group\t" t; return }
+            print "user\t" t }
+        FILENAME==ARGV[1] { split($0, g, ":"); gname[g[3]]=g[1]; next }
+        FILENAME==ARGV[2] {
+            l=$0; while (l ~ /\\$/ && (getline nx) > 0) { sub(/\\$/, "", l); l=l " " nx }
+            if (l !~ /^User_Alias[ \t]/) next
+            sub(/^User_Alias[ \t]+/, "", l); n=split(l, d, ":")
+            for (i=1;i<=n;i++) { k=d[i]; sub(/=.*/, "", k); gsub(/[ \t]/, "", k); v=d[i]; sub(/^[^=]*=/, "", v); if (k != "") alias[k]=v }
+            next }
+        $5=="yes" {
+            r=$3; sub(/^[^=]*=[ \t]*/, "", r)
+            if (r ~ /^\(/) { sub(/^\([ \t]*/, "", r); sub(/\).*/, "", r); sub(/:.*/, "", r); gsub(/[ \t]/, "", r); if (r != "" && ("," r ",") !~ /,(ALL|root|#0),/) next }
+            # quoted names can hold spaces: read them from the rule itself
+            p=$2; if ($3 ~ /^"/) { p=substr($3,2); sub(/".*/, "", p); p="\"" p "\"" }
+            n=split(p, a, ","); for (i=1;i<=n;i++) add(a[i], 0) }' "${1:-/etc/group}" "$W/sudoers.cfg" "$W/sudoers.tsv" 2>/dev/null | awk '!s[$0]++' > "$W/sudo_admins.tsv"
 }
 
 # ---------------------------------------------------------------- SSH server (effective config)
@@ -259,9 +298,13 @@ collect_ports() {
     done >> "$W/sockmap.tsv"
     collect_firewall
     awk -F '\t' -v isroot="$IS_ROOT" -v fwp="$FW_PRODUCT" -v fwa="$FW_ACTIVE" -v fwd="$FW_DEFAULT_IN" -v fwe="$FW_EVAL" '
+        # index of the first rule for this protocol / port / address and IP version (0 = none)
+        function rule(pr, po, ad, fam,   i) {
+            for (i=1;i<=nr3;i++) if (rp[i]==pr && po>=rl[i] && po<=rh[i] && (rf[i]=="" || rf[i]==fam) && (rd[i]=="" || rd[i]==ad || (rv[i]=="allow" && (ad=="0.0.0.0" || ad=="::")))) return i
+            return 0 }
         FILENAME==ARGV[1] { if (!($1 in pid)) pid[$1]=$2; next }
         FILENAME==ARGV[2] { pn[$1]=$2; pe[$1]=$3; pu[$1]=$5; pc[$1]=$6; puid[$1]=$4; next }
-        FILENAME==ARGV[3] { allow[tolower($1) "/" $2]=$3; next }
+        FILENAME==ARGV[3] { nr3++; rp[nr3]=$1; rl[nr3]=$2+0; rh[nr3]=$3+0; rv[nr3]=$4; rf[nr3]=$5; rd[nr3]=$6; rt[nr3]=$7; next }
         FILENAME==ARGV[4] { split($0, pw, ":"); un[pw[3]]=pw[1]; next }
         {
             k=$1 "|" $2 "|" $3; if (k in seen) next; seen[k]=1
@@ -271,9 +314,13 @@ collect_ports() {
             else if (fwa != "yes") { fw="Reachable - no active host firewall"; reach="true" }
             else if (fwe != "yes") { fw="Host firewall active (" fwp "); rule set not evaluated per port"; reach="" }
             else {
-                key=tolower($1) "/" $3
-                if (key in allow) { fw="Reachable - allowed by " fwp ": " allow[key]; reach="true" }
-                else if (fwd == "allow") { fw="Reachable - " fwp " default policy allows inbound"; reach="true" }
+                pr=tolower($1); po=$3+0; n4=n6=0
+                v4=(a !~ /:/ || a=="::" || a ~ /^::ffff:/); v6=(a ~ /:/ && a !~ /^::ffff:/)
+                if (v4) n4=rule(pr, po, a, 4); if (v6) n6=rule(pr, po, a, 6)
+                hit=(n4 && rv[n4]=="allow") ? n4 : (n6 && rv[n6]=="allow") ? n6 : 0
+                if (hit) { fw="Reachable - allowed by " fwp ": " rt[hit]; reach="true" }
+                else if (fwd == "allow" && ((v4 && !n4) || (v6 && !n6))) { fw="Reachable - " fwp " default policy allows inbound"; reach="true" }
+                else if (n4 || n6) { fw="Blocked - by " fwp " rule: " rt[n4 ? n4 : n6]; reach="false" }
                 else { fw="Blocked - no " fwp " allow rule for this port (default " fwd ")"; reach="false" }
             }
             u=(p in puid) ? puid[p] : ""; user=(u in un) ? un[u] : u
@@ -283,7 +330,59 @@ collect_ports() {
     [ "$IS_ROOT" = 1 ] || err "Open ports" "Processes of other users are not visible without root: some listeners have no process name."
 }
 
+# firewalld helpers: ports of a service definition ("tcp<TAB>80"), one evaluated rule ("80" or "8000-8100")
+fwd_service() {
+    for _dd in /etc/firewalld/services /usr/lib/firewalld/services; do
+        [ -r "$_dd/$1.xml" ] || continue
+        sed -n 's/.*<port[^>]*protocol="\([a-z]*\)"[^>]*port="\([0-9-]*\)".*/\1	\2/p; t
+                s/.*<port[^>]*port="\([0-9-]*\)"[^>]*protocol="\([a-z]*\)".*/\2	\1/p' "$_dd/$1.xml"
+        return 0
+    done
+}
+fwd_port() { rec "$W/fwallow.tsv" "$1" "${2%%-*}" "${2##*-}" "$3" "$4" "" "$5"; }   # proto ports verdict ip-version text
+
+# ufw_ports APPS RULES : "ufw status" lines (or /etc/ufw/user.rules tuples) -> evaluated rules, in order.
+# "22/tcp  ALLOW IN  Anywhere", "80,443/tcp", "6000:6007/tcp", "Nginx Full (v6)", "10.0.0.5 22/tcp", "Anywhere".
+# LIMIT accepts the connection (rate limited). A DENY for one source only does not close the port.
+ufw_ports() {
+    awk -v OFS='\t' '
+        function out(pr, lo, hi) {
+            if (pr=="" || pr=="any") { print "tcp", lo, hi, verdict, fam, dest, text; print "udp", lo, hi, verdict, fam, dest, text }
+            else if (pr=="tcp" || pr=="udp") print pr, lo, hi, verdict, fam, dest, text }
+        function ports(list, pr,   n, a, i, r) {
+            if (list=="any" || list=="Anywhere") { out(pr, 0, 65535); return }
+            n=split(list, a, ","); for (i=1;i<=n;i++) if (a[i] ~ /^[0-9]+(:[0-9]+)?$/) { split(a[i], r, ":"); out(pr, r[1], (r[2]=="" ? r[1] : r[2])) } }
+        function target(t,   n, a, i, p) {
+            n=split(t, a, "|"); for (i=1;i<=n;i++) { split(a[i], p, "/"); ports(p[1], p[2]) } }
+        FILENAME==ARGV[1] { i=index($0, "\t"); app[substr($0,1,i-1)]=substr($0,i+1); next }
+        {
+            text=$0; gsub(/[ \t]+/, " ", text); sub(/ $/, "", text); dest=""; fam=""
+            if ($0 ~ /^(route:)?(allow|limit|deny|reject)(_log|_log-all)? [a-z]+ [0-9a-z:,]+ /) {   # tuple
+                if ($1 ~ /^route:/ || $0 !~ / in(_[^ ]+)?( |$)/) next
+                fam=($4 ~ /:/ || $6 ~ /:/) ? 6 : 4; verdict=($1 ~ /^(allow|limit)/) ? "allow" : "deny"
+                if (verdict=="deny" && ($6 !~ /^(0\.0\.0\.0\/0|::\/0)$/ || $0 ~ / in_[^ ]+/)) next
+                if ($4 !~ /^(0\.0\.0\.0\/0|::\/0)$/) { dest=$4; if (dest ~ /\//) dest="" }
+                ports($3, $2); next }
+            if (!match($0, /[ \t]+(ALLOW|DENY|REJECT|LIMIT)( (IN|OUT|FWD))?([ \t]+|$)/)) next
+            t=substr($0, 1, RSTART-1); act=substr($0, RSTART, RLENGTH); from=substr($0, RSTART+RLENGTH)
+            if (act ~ /OUT|FWD/) next
+            sub(/[ \t]*#.*$/, "", from); gsub(/^[ \t]+|[ \t]+$/, "", from); gsub(/^[ \t]+|[ \t]+$/, "", t)
+            verdict=(act ~ /ALLOW|LIMIT/) ? "allow" : "deny"
+            fam=(t ~ /\(v6\)/ || from ~ /\(v6\)/ || from ~ /^[0-9a-fA-F]*:[0-9a-fA-F:]*(\/| |$)/) ? 6 : 4
+            sub(/ \(v6\)/, "", t); sub(/ \(v6\)/, "", from)
+            onif=(t ~ / on [^ ]+$/); sub(/ on [^ ]+$/, "", t)
+            if (verdict=="deny" && (onif || from !~ /^Anywhere$/)) next
+            if (t in app) { target(app[t]); next }
+            n=split(t, w, " ")                       # "10.0.0.5 22/tcp": rule for one local address
+            if (n==2 && w[1] ~ /[.:]/ && w[1] !~ /^[0-9]+:[0-9]+/) { if (w[1] !~ /\//) dest=w[1]; target(w[2]); next }
+            if (n==1 && w[1] ~ /^[0-9.]+\.[0-9.]+$/) { dest=w[1]; ports("any", "any"); next }
+            target(t)
+        }' "$1" "$2"
+}
+
 collect_firewall() {
+    # fwallow.tsv, in evaluation order: proto, first port, last port, allow|deny, IP version (4, 6, empty = both),
+    # destination address (empty = any), rule text
     : > "$W/fwrules.tsv"; : > "$W/fwallow.tsv"; : > "$W/fwprod.tsv"
     FW_PRODUCT=""; FW_ACTIVE=no; FW_DEFAULT_IN=unknown; FW_EVAL=no; FW_COUNT=0
     # ufw
@@ -305,15 +404,7 @@ collect_firewall() {
             while IFS= read -r _r; do rec "$W/fwrules.tsv" ufw "$_r"; done < "$W/ufw.rules"
             # app profiles -> ports
             cat /etc/ufw/applications.d/* 2>/dev/null | awk '/^\[/{ n=$0; gsub(/^\[|\]$/,"",n); next } /^ports=/{ sub(/^ports=/,""); print n "\t" $0 }' > "$W/ufw.apps"
-            awk -F '\t' -v OFS='\t' '
-                FILENAME==ARGV[1] { app[$1]=$2; next }
-                /ALLOW|allow/ && !/OUT|out/ {
-                    line=$0; tgt=$1
-                    if (tgt in app) { n=split(app[tgt], a, "|"); for (i=1;i<=n;i++) { split(a[i], pp, "/"); m=split(pp[1], q, ","); for (j=1;j<=m;j++) {
-                        if (pp[2]=="") { print "tcp", q[j], line; print "udp", q[j], line } else print pp[2], q[j], line } } next }
-                    split(tgt, t, "/"); if (t[1] ~ /^[0-9]+$/) { if (t[2]=="") { print "tcp", t[1], line; print "udp", t[1], line } else print t[2], t[1], line }
-                    else if ($0 ~ /^allow (tcp|udp|any) [0-9]+ /) { split($0, w, " "); if (w[2]=="any") { print "tcp", w[3], line; print "udp", w[3], line } else print w[2], w[3], line }
-                }' "$W/ufw.apps" "$W/ufw.rules" >> "$W/fwallow.tsv"
+            ufw_ports "$W/ufw.apps" "$W/ufw.rules" >> "$W/fwallow.tsv"
         fi
     fi
     # firewalld
@@ -326,12 +417,23 @@ collect_firewall() {
                 FW_EVAL=yes
                 _tgt=$(awk -F': ' '/^[[:space:]]*target:/{print $2; exit}' "$W/fwd.raw"); [ "$_tgt" = ACCEPT ] && FW_DEFAULT_IN=allow
                 while IFS= read -r _r; do rec "$W/fwrules.tsv" firewalld "$_r"; done < "$W/fwd.raw"
-                for _s in $(awk -F': ' '/^[[:space:]]*services:/{print $2; exit}' "$W/fwd.raw"); do
-                    _x=""; for _dd in /etc/firewalld/services /usr/lib/firewalld/services; do [ -r "$_dd/$_s.xml" ] && { _x="$_dd/$_s.xml"; break; }; done
-                    [ -n "$_x" ] && sed -n 's/.*<port[^>]*protocol="\([a-z]*\)"[^>]*port="\([0-9-]*\)".*/\1	\2/p; s/.*<port[^>]*port="\([0-9-]*\)"[^>]*protocol="\([a-z]*\)".*/\2	\1/p' "$_x" |
-                        while IFS="$TAB" read -r _pr _po; do rec "$W/fwallow.tsv" "$_pr" "${_po%%-*}" "service $_s"; done
+                # rich rules first (firewalld evaluates its deny rules before the allow rules), then services and ports
+                for _v in deny allow; do
+                    grep -E '^[[:space:]]*rule ' "$W/fwd.raw" | while IFS= read -r _r; do
+                        _vd=""; case "$_r" in *" accept"*) _vd=allow ;; *" reject"*|*" drop"*) case "$_r" in *"source "*) ;; *) _vd=deny ;; esac ;; esac
+                        [ "$_vd" = "$_v" ] || continue
+                        _fm=""; case "$_r" in *'family="ipv4"'*) _fm=4 ;; *'family="ipv6"'*) _fm=6 ;; esac
+                        _tx=$(printf '%s' "$_r" | sed 's/^[[:space:]]*//')
+                        _sv=$(printf '%s' "$_r" | sed -n 's/.*service name="\([^"]*\)".*/\1/p')
+                        if [ -n "$_sv" ]; then fwd_service "$_sv" | while IFS="$TAB" read -r _pr _po; do fwd_port "$_pr" "$_po" "$_vd" "$_fm" "$_tx"; done; fi
+                        _po=$(printf '%s' "$_r" | sed -n 's/.* port port="\([0-9-]*\)".*/\1/p'); _pr=$(printf '%s' "$_r" | sed -n 's/.* port port="[^"]*" protocol="\([a-z]*\)".*/\1/p')
+                        [ -n "$_po" ] && [ -n "$_pr" ] && fwd_port "$_pr" "$_po" "$_vd" "$_fm" "$_tx"
+                    done
                 done
-                for _p in $(awk -F': ' '/^[[:space:]]*ports:/{print $2; exit}' "$W/fwd.raw"); do rec "$W/fwallow.tsv" "${_p#*/}" "${_p%%/*}" "port $_p"; done
+                for _sv in $(awk -F': ' '/^[[:space:]]*services:/{print $2; exit}' "$W/fwd.raw"); do
+                    fwd_service "$_sv" | while IFS="$TAB" read -r _pr _po; do fwd_port "$_pr" "$_po" allow "" "service $_sv"; done
+                done
+                for _p in $(awk -F': ' '/^[[:space:]]*ports:/{print $2; exit}' "$W/fwd.raw"); do fwd_port "${_p#*/}" "${_p%%/*}" allow "" "port $_p"; done
             fi
         fi
     fi
@@ -339,10 +441,14 @@ collect_firewall() {
     if have nft && [ "$IS_ROOT" = 1 ] && T 20 nft list ruleset > "$W/nft.raw" 2>/dev/null && [ -s "$W/nft.raw" ]; then
         _pol=$(awk '/hook input/ { if ($0 ~ /policy drop/) d=1 } END { print d ? "deny" : "allow" }' "$W/nft.raw")
         _cnt=$(grep -cE '^[[:space:]]+(ip|ip6|tcp|udp|ct|iif|meta|counter|accept|drop|reject|jump)' "$W/nft.raw")
+        # An input chain without any rule and with policy accept filters nothing (usual on Docker hosts,
+        # where iptables-nft creates it): it is not an active firewall.
         _hasin=$(grep -c 'hook input' "$W/nft.raw")
-        rec "$W/fwprod.tsv" "nftables" "$([ "$_hasin" -gt 0 ] && echo active || echo 'no input chain')" "$_pol"
+        _inr=$(awk '/hook input/ { c=1; next } c && /^[[:space:]]*}/ { c=0; next } c && NF && $1 !~ /^#/ { n++ } END { print n+0 }' "$W/nft.raw")
+        _nfa=no; [ "$_hasin" -gt 0 ] && { [ "$_inr" -gt 0 ] || [ "$_pol" = deny ]; } && _nfa=yes
+        rec "$W/fwprod.tsv" "nftables" "$(if [ $_nfa = yes ]; then echo active; elif [ "$_hasin" -gt 0 ]; then echo 'input chain without rules'; else echo 'no input chain'; fi)" "$_pol"
         awk '/hook input/,/^[[:space:]]*}/' "$W/nft.raw" | head -200 | while IFS= read -r _r; do rec "$W/fwrules.tsv" nftables "$_r"; done
-        if [ -z "$FW_PRODUCT" ] && [ "$_hasin" -gt 0 ]; then FW_PRODUCT=nftables; FW_ACTIVE=yes; FW_DEFAULT_IN=$_pol; fi
+        if [ -z "$FW_PRODUCT" ] && [ $_nfa = yes ]; then FW_PRODUCT=nftables; FW_ACTIVE=yes; FW_DEFAULT_IN=$_pol; fi
     fi
     if have iptables && [ "$IS_ROOT" = 1 ] && T 20 iptables -S INPUT > "$W/ipt.raw" 2>/dev/null; then
         _pol=$(awk '$1=="-P" && $2=="INPUT" { print ($3=="ACCEPT") ? "allow" : "deny" }' "$W/ipt.raw")
@@ -383,8 +489,20 @@ collect_updates() {
             T 180 "$UPD" -C -q check-update > "$W/dnf.raw" 2>/dev/null; _rc=$?
             if [ "$_rc" = 0 ] || [ "$_rc" = 100 ]; then
                 UPD_CHECK=yes
-                T 120 "$UPD" -C -q updateinfo list --security > "$W/dnfsec.raw" 2>/dev/null || T 120 "$UPD" -C -q advisory list --security > "$W/dnfsec.raw" 2>/dev/null
-                [ -s "$W/dnfsec.raw" ] || [ -f "$W/dnfsec.raw" ] && UPD_SEC_KNOWN=yes
+                _advrows() { grep -qE '\.(x86_64|noarch|aarch64|i[3-6]86|ppc64le|s390x)([[:space:]]|$)' "$1" 2>/dev/null; }
+                : > "$W/dnfsec.raw"
+                # dnf 4 / dnf 5 / yum 3 spellings
+                for _a in "updateinfo list --security" "advisory list --security" "updateinfo list security"; do
+                    T 120 "$UPD" -C -q $_a > "$W/dnfsec.raw" 2>/dev/null && break; : > "$W/dnfsec.raw"
+                done
+                # An empty list means "no security update" only when the repositories publish advisories at all
+                if _advrows "$W/dnfsec.raw"; then UPD_SEC_KNOWN=yes
+                else
+                    for _a in "updateinfo list --all" "advisory list --all" "updateinfo list all"; do
+                        T 120 "$UPD" -C -q $_a > "$W/dnfall.raw" 2>/dev/null && _advrows "$W/dnfall.raw" && { UPD_SEC_KNOWN=yes; break; }
+                    done
+                    [ "$UPD_SEC_KNOWN" = yes ] || err "Updates" "The $UPD repositories publish no (cached) security advisories: security updates cannot be told apart."
+                fi
                 awk 'NF>=3 && $1 !~ /^(Obsoleting|Last|Security:)/ && $1 ~ /\./ { n=$1; sub(/\.[^.]*$/,"",n); print n "\t\t" $2 "\t\t" $3 }' "$W/dnf.raw" > "$W/pending.tmp"
                 awk 'NR==FNR { for (i=1;i<=NF;i++) if ($i ~ /\.(x86_64|noarch|aarch64|i686|ppc64le|s390x)$/) { p=$i; sub(/-[^-]+-[^-]+$/,"",p); s[p]=1 } next } { split($0, f, "\t"); print f[1] "\t" f[2] "\t" f[3] "\t" ((f[1] in s) ? "yes" : "no") "\t" f[5] }' "$W/dnfsec.raw" "$W/pending.tmp" > "$W/pending.tsv"
             else err "Updates" "$UPD check-update (cache only) failed: metadata not cached or repository error. Pending updates unknown."; fi
@@ -428,11 +546,20 @@ collect_updates() {
     # running kernel vs newest installed kernel (not meaningful in containers)
     KERNEL_NEWEST=""
     if [ -z "$CONTAINER" ]; then
-        KERNEL_NEWEST=$(ls /boot/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | grep -v rescue | sort -V 2>/dev/null | tail -1)
+        kernel_newest /boot /lib/modules
         if [ -n "$KERNEL_NEWEST" ] && [ "$KERNEL_NEWEST" != "$KERNEL" ]; then
             REBOOT_REQ=yes; REBOOT_WHY="${REBOOT_WHY:+$REBOOT_WHY; }running kernel $KERNEL, newest installed $KERNEL_NEWEST"
         fi
     fi
+}
+# KERNEL_NEWEST = newest installed kernel release. Alpine and Arch name the image after the flavour
+# (vmlinuz-lts, vmlinuz-linux): there, an update replaces the modules of the running kernel, so a reboot
+# is pending only when /lib/modules/<running kernel> is gone.
+kernel_newest() {  # BOOT_DIR MODULES_DIR
+    KERNEL_NEWEST=$(ls "$1"/vmlinuz-* 2>/dev/null | sed 's#.*/vmlinuz-##' | grep -v rescue | grep '^[0-9]' | sort -V 2>/dev/null | tail -1)
+    [ -z "$KERNEL_NEWEST" ] || return 0
+    if [ -d "$2/$KERNEL" ]; then KERNEL_NEWEST=$KERNEL
+    elif ls "$1"/vmlinuz-* >/dev/null 2>&1; then KERNEL_NEWEST=$(ls "$2" 2>/dev/null | grep '^[0-9]' | sort -V 2>/dev/null | tail -1); fi
 }
 rpm_history() {
     rpm -qa --qf '%{INSTALLTIME}\n' 2>/dev/null | awk -v sf="$AWK_STRFTIME" 'sf=="yes" { c[strftime("%Y-%m-%d",$1)]++ } END { for (d in c) print d "\tinstall / update\t" c[d] }' | sort -r > "$W/updhist.tsv"
@@ -508,7 +635,7 @@ collect_fsscan() {
     FS_SCANNED=yes
     # SUID / SGID with owning package
     : > "$W/suid.tsv"
-    awk -F '\t' '$4 ~ /regular/ && ($1 ~ /^[4-7][0-7][0-7][0-7]$/) { print $1 "\t" $2 "\t" $3 "\t" $5 }' "$W/fsscan.tsv" | head -300 |
+    awk -F '\t' '$4 ~ /regular/ && ($1 ~ /^[2-7][0-7][0-7][0-7]$/) { print $1 "\t" $2 "\t" $3 "\t" $5 }' "$W/fsscan.tsv" | head -300 |
     while IFS="$TAB" read -r _m _o _g _p; do
         _own=""
         # merged /usr: the package database may register /bin/x for /usr/bin/x (and the reverse)
@@ -524,7 +651,7 @@ collect_fsscan() {
         done
         _b=${_p##*/}
         case "$_b" in
-            passwd|chsh|chfn|gpasswd|newgrp|su|sudo|sudoedit|mount|umount|fusermount|fusermount3|pkexec|ping|ping6|at|crontab|ssh-keysign|dbus-daemon-launch-helper|polkit-agent-helper-1|unix_chkpwd|pam_timestamp_check|Xorg.wrap|chage|expiry|wall|write|write.ul|bsd-write|ssh-agent|mount.nfs|mount.cifs|newuidmap|newgidmap|snap-confine|userhelper|staprun|traceroute6.iputils|utempter|dotlockfile|sg|lppasswd|locate|mlocate|plocate|chrome-sandbox|vmware-user-suid-wrapper|Xorg|pppd|ntfs-3g|mount.ecryptfs_private|usernetctl|grub2-set-bootflag|krb5_child|ldap_child|proxy_child|selinux_child|cockpit-session|exim4|sendmail|postdrop|postqueue|lockdev|netreport|ksu|suexec|sm-notify|mount.smb3|dmcrypt-get-device|camel-lock-helper-1.2|ssh-keysign.real|busybox|bbsuid|doas) _known=yes ;;
+            passwd|chsh|chfn|gpasswd|newgrp|su|sudo|sudoedit|mount|umount|fusermount|fusermount3|pkexec|ping|ping6|at|crontab|ssh-keysign|dbus-daemon-launch-helper|polkit-agent-helper-1|unix_chkpwd|pam_timestamp_check|Xorg.wrap|chage|expiry|wall|write|write.ul|bsd-write|ssh-agent|mount.nfs|mount.cifs|newuidmap|newgidmap|snap-confine|userhelper|staprun|traceroute6.iputils|utempter|dotlockfile|sg|lppasswd|locate|mlocate|plocate|chrome-sandbox|vmware-user-suid-wrapper|Xorg|pppd|ntfs-3g|mount.ecryptfs_private|usernetctl|grub2-set-bootflag|krb5_child|ldap_child|proxy_child|selinux_child|cockpit-session|exim4|sendmail|postdrop|postqueue|lockdev|netreport|ksu|suexec|sm-notify|mount.smb3|dmcrypt-get-device|camel-lock-helper-1.2|ssh-keysign.real|busybox|bbsuid|doas|pam_extrausers_chkpwd|mail-lock|mail-unlock|mail-touchlock|groupmems|mlock|lockfile) _known=yes ;;
             *) _known=no ;;
         esac
         rec "$W/suid.tsv" "$_p" "$_m" "$_o" "$_g" "${_own:-(not owned by a package)}" "$_known"
@@ -630,7 +757,7 @@ collect_logging() {
     [ -n "$SYSLOG_D" ] || for _s in rsyslog syslog-ng; do svc_active "$_s" && { SYSLOG_D=$_s; break; }; done
 
     # remote destinations
-    _rs=$(cfg_cat /etc/rsyslog.conf /etc/rsyslog.d/*.conf | grep -vE '^\$' | grep -oE '(@@?\(?[^ ]*\)?[A-Za-z0-9._:-]+[a-zA-Z0-9]|target="[^"]+")' | sed 's/target=//; s/"//g' | awk '!s[$0]++' | head -5 | tr '\n' ' ')
+    _rs=$(cfg_cat /etc/rsyslog.conf /etc/rsyslog.d/*.conf | grep -vE '^\$' | grep -oE '(@@?\(?[^ ]*\)?[A-Za-z0-9._:-]+[a-zA-Z0-9]|[Tt]arget="[^"]+")' | sed 's/[Tt]arget=//; s/"//g' | awk '!s[$0]++' | head -5 | tr '\n' ' ')
     [ -n "$_rs" ] && rec "$W/fwd.tsv" "rsyslog" "$(proc_running rsyslogd && echo yes || echo no)" "/etc/rsyslog.conf, /etc/rsyslog.d" "$_rs" "Remote target configured"
     _sn=$(cfg_cat /etc/syslog-ng/syslog-ng.conf /etc/syslog-ng/conf.d/*.conf | grep -oE '(network|syslog|tcp|udp|tcp6|udp6)\([[:space:]]*"[^"]+"' | sed 's/.*"\(.*\)"/\1/' | awk '!s[$0]++' | head -5 | tr '\n' ' ')
     [ -n "$_sn" ] && rec "$W/fwd.tsv" "syslog-ng" "$(proc_running syslog-ng && echo yes || echo no)" "/etc/syslog-ng" "$_sn" "Remote destination configured"
@@ -666,7 +793,7 @@ ClamAV;Anti-malware (scanner);clamd|clamav-daemon;/etc/clamav
 Wazuh / OSSEC agent;HIDS / SIEM agent;wazuh-agentd|ossec-agentd;/var/ossec
 osquery;Telemetry;osqueryd;/opt/osquery
 Falco;Runtime detection;falco;/etc/falco
-auditd;Kernel audit;auditd|;
+auditd;Kernel audit;auditd;
 Splunk Universal Forwarder;Log forwarder / SIEM;splunkd;/opt/splunkforwarder
 Elastic Agent;Log forwarder / SIEM;elastic-agent;/opt/Elastic/Agent
 Filebeat;Log forwarder / SIEM;filebeat;/etc/filebeat
@@ -762,7 +889,8 @@ collect_coverage() {
     # Events of the last N days: journal when available (root), else classic log files.
     : > "$W/events.txt"; COV_SRC=""
     if have journalctl && [ "$INIT" = systemd ] && [ "$IS_ROOT" = 1 ]; then
-        T 120 journalctl --since "-${EVENT_DAYS}d" --no-pager -q -o short-iso 2>/dev/null | head -n "$EVENT_MAX" > "$W/events.txt"
+        # -n keeps the newest events when the window holds more than EVENT_MAX
+        T 120 journalctl --since "-${EVENT_DAYS}d" -n "$EVENT_MAX" --no-pager -q -o short-iso 2>/dev/null > "$W/events.txt"
         [ -s "$W/events.txt" ] && COV_SRC="systemd journal (last $EVENT_DAYS days)"
     fi
     if [ ! -s "$W/events.txt" ]; then
@@ -781,8 +909,8 @@ collect_coverage() {
         if [ ! -s "$W/events.txt" ]; then _stt="Not collected"; elif [ "$_n" -gt 0 ]; then _stt="Collected"; else _stt="Enabled - none in window"; fi
         rec "$W/coverage.tsv" "$_stt" "$_area" "$_ev" "$_uc" "$_n" "$_last" "${COV_SRC:-none}" "$_fw" "$_key"
     done <<'EOF'
-Authentication;SSH logon (success);sshd(\[[0-9]+\])?: Accepted ;Remote services, SSH (T1021.004);yes
-Authentication;SSH logon (failure);sshd(\[[0-9]+\])?: (Failed password|Invalid user|Connection closed by authenticating user|authentication failure);Brute force (T1110);yes
+Authentication;SSH logon (success);sshd(-session|-auth)?(\[[0-9]+\])?: Accepted ;Remote services, SSH (T1021.004);yes
+Authentication;SSH logon (failure);sshd(-session|-auth)?(\[[0-9]+\])?: (Failed password|Invalid user|Connection closed by authenticating user|authentication failure);Brute force (T1110);yes
 Authentication;Console / local logon;(login(\[[0-9]+\])?: |systemd-logind(\[[0-9]+\])?: New session);Valid accounts (T1078);no
 Privilege;sudo command;sudo(\[[0-9]+\])?: .*COMMAND=;Sudo (T1548.003);yes
 Privilege;sudo failure;sudo(\[[0-9]+\])?: .*(incorrect password|authentication failure|NOT in sudoers);Sudo abuse (T1548.003);yes
