@@ -22,7 +22,8 @@ Fixes of wrong results. Run the audit again on hosts audited with 1.1.0: some fi
   damages the report.
 - **HA-4005**: SGID-only programs are reviewed too. On a host with more than 20,000 world-writable files, SUID
   programs could be missing from the list without a warning. The image layers of containerd and k3s are no
-  longer mixed with the programs of the host (Docker and Podman were already left out).
+  longer mixed with the programs of the host (Docker and Podman were already left out). `sudo.ws` and
+  `sudo-rs` (Ubuntu 25.10 and later) are known programs.
 - **HA-3003**: no permanent "reboot pending" on Alpine and Arch.
 - **HA-3001**: on dnf systems whose repositories publish no security advisories, the report no longer says
   "no security update".
