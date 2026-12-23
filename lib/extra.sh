@@ -3,24 +3,83 @@
 # software end of life. Read-only, like the other collectors.
 
 # ====================================================================================== processes
-# Secrets in command lines (password=..., --token x, mysql -pXXX, user:pass@ in URLs, *_PASSWORD=...)
-# are replaced by *** before anything is written to the report.
+# Secrets in command lines are replaced by *** before anything is written to the report:
+#   --password x, PASSWORD=x, "password":"x", token=x&..., user:x@host in URLs, Authorization headers,
+#   well-known token formats, and the options of common clients (mysql -px, sshpass -p x, curl -u user:x,
+#   redis-cli -a x, ldapsearch -w x, smbclient -U user%x...). Arguments arrive separated by \001, so a
+#   value with spaces is masked as a whole; "sh -c" strings are read as command lines of their own.
 redact_procs() {
     awk -F '\t' -v OFS='\t' '
-    function red(c,   n, t, i, o, lt, k, skip, prog) {
-        n = split(c, t, " "); o = ""; skip = 0; prog = t[1]; sub(/.*\//, "", prog)
+    function base(t) { gsub(/["\047()]/, "", t); sub(/.*\//, "", t); return tolower(t) }
+    # value of every secret-looking key=value / key:value inside one string
+    function kv(s,   o, l, p, q) {
+        o = ""
+        while (1) {
+            l = tolower(s)
+            if (!match(l, /((password|passwd|passphrase|pwd|token|secret|api[-_]?key|access[-_]?key|bindpw|credential)[a-z0-9_.-]*|(^|[^a-z])pass)["\047]?[ ]?[=:][ ]?["\047]?/)) return o s
+            p = RSTART + RLENGTH - 1; o = o substr(s, 1, p); q = substr(s, p, 1); s = substr(s, p + 1)
+            # a quoted value ends at its closing quote, another one at the next separator
+            if (q == "\"" || q == "\047") { p = index(s, q); if (!p) return o (s != "" ? "***" : ""); if (p > 1) o = o "***"; s = substr(s, p) }
+            else if (match(s, /[&,;"\047 }]/)) { q = RSTART; if (q > 1) o = o "***"; s = substr(s, q) } else { if (s != "") o = o "***"; return o }
+        } }
+    function url(s,   o, p, u, k) {   # scheme://user:secret@host (the secret can hold ":" or "@")
+        o = ""
+        while (match(s, /:\/\/[^\/ "\047]*@/)) {
+            u = substr(s, RSTART + 3, RLENGTH - 4); o = o substr(s, 1, RSTART + 2); s = substr(s, RSTART + RLENGTH)
+            k = index(u, ":"); if (k) u = substr(u, 1, k) "***"; else if (length(u) >= 20) u = "***"
+            o = o u "@" }
+        return o s }
+    function up(v, sep,   k) { k = index(v, sep); return k ? substr(v, 1, k) "***" : v }   # user<sep>secret
+    # one command line in t[1..n]; sub = 1 for the words of a "sh -c" string
+    function red(t, n, sub_,   i, x, lt, b, skip, prog, login, auth, m, w, o, k, q) {
+        skip = ""; prog = ""; login = 0; auth = 0
         for (i = 1; i <= n; i++) {
-            lt = tolower(t[i])
-            if (skip) { t[i] = "***"; skip = 0 }
-            else if (lt ~ /^-?-?(password|passwd|pass|pwd|token|secret|api[-_]?key|apikey|auth[-_]?token|access[-_]?key|secret[-_]?key|client[-_]?secret|credentials?|bindpw)$/) skip = 1
-            else if (lt ~ /^-?-?[a-z0-9_.-]*(password|passwd|pwd|token|secret|api[-_]?key|apikey|access[-_]?key|bindpw)[a-z0-9_.-]*[=:]/) { k = index(t[i], "="); if (!k) k = index(t[i], ":"); t[i] = substr(t[i], 1, k) "***" }
-            else if (t[i] ~ /:\/\/[^\/:@ ]+:[^@ ]+@/) { sub(/:[^:@\/]+@/, ":***@", t[i]) }
-            else if (prog ~ /^(mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)$/ && t[i] ~ /^-p.+/) t[i] = "-p***"
-            o = o (i > 1 ? " " : "") t[i]
-        }
-        return o
-    }
-    { $6 = red($6); print }' "$W/procs.tsv" > "$W/procs.tmp" && mv "$W/procs.tmp" "$W/procs.tsv"
+            x = t[i]; lt = tolower(x); b = base(x)
+            if (x !~ /[:=@]/ && b ~ /^(mysql|mysqldump|mysqladmin|mysqlimport|mysqlcheck|mysqlshow|mariadb|mariadb-dump|mariadb-admin|sshpass|curl|redis-cli|valkey-cli|ldap(search|add|modify|delete|passwd|whoami|compare|modrdn|exop)|smbclient|rpcclient|smbget|smbcacls|smbpasswd|mount|mount\.cifs|net|mongo|mongosh|mongodump|mongorestore|mongoexport|mongoimport|docker|podman|helm|nerdctl|oras|skopeo|mosquitto_(pub|sub)|sqlcmd|bcp|tsql|isql|sqlplus|plink|pscp|psftp|ipmitool|zip|unzip|7z|7za|7zr|openssl|snmp(get|walk|set|bulkwalk|bulkget)|lftp|htpasswd|useradd|usermod|xfreerdp|wlfreerdp|xfreerdp3|rdesktop|svn|wget)$/) { if (skip == "") { prog = b; login = 0; continue } }
+            if (b == "login") login = 1
+            if (skip != "") {
+                k = skip; skip = ""
+                if (k == "all") t[i] = "***"; else if (k == "cookie") t[i] = (x ~ /=/) ? "***" : x; else t[i] = up(x, k)
+                continue }
+            if (auth) { if (lt ~ /^(bearer|basic|token|digest|negotiate)$/) continue; auth = 0; t[i] = "***"; continue }
+            if (match(lt, /(proxy-)?authorization["\047]?[ ]?[:=]/)) { q = RSTART + RLENGTH - 1; if (q < length(x)) t[i] = substr(x, 1, q) " ***"; else auth = 1; continue }
+            if (lt ~ /^["\047]?bearer$/) { skip = "all"; continue }
+            if (match(lt, /(^|[^a-z])(set-)?cookie: ?/) && RSTART + RLENGTH <= length(x)) { t[i] = substr(x, 1, RSTART + RLENGTH - 1) "***"; continue }
+            # an argument that holds a whole command line (sh -c "...")
+            if (!sub_ && x ~ / / && x !~ /^-?-?[A-Za-z0-9_.-]+[=:]/) {
+                m = split(url(kv(x)), w, " "); red(w, m, 1); o = ""; for (k = 1; k <= m; k++) o = o (k > 1 ? " " : "") w[k]; t[i] = o; continue }
+            # options followed by the secret
+            if (lt ~ /^-?-?(password|passwd|passphrase|pass|pwd|token|secret|api[-_]?key|apikey|auth[-_]?token|access[-_]?key|secret[-_]?key|client[-_]?secret|credentials?|bindpw|passin|passout|oauth2-bearer|proxy-password|http-password|ftp-password|requirepass|masterauth)$/) { skip = "all"; continue }
+            if (prog ~ /^(mysql|mariadb)/) { if (x ~ /^-p./) { t[i] = "-p***"; continue } }
+            else if (prog == "sshpass" || prog ~ /^mongo/ || prog == "rdesktop") { if (x == "-p") { skip = "all"; continue } if (x ~ /^-p./) { t[i] = "-p***"; continue } }
+            else if (prog ~ /^(docker|podman|helm|nerdctl|oras|skopeo)$/) { if (login && x == "-p") { skip = "all"; continue } if (login && x ~ /^-p./) { t[i] = "-p***"; continue } }
+            else if (prog == "curl") {
+                if (x ~ /^-[a-zA-Z#]*[uU]$/ || lt ~ /^--(user|proxy-user)$/) { skip = ":"; continue }
+                if (x ~ /^-[uU]./) { t[i] = up(x, ":"); continue }
+                if (lt ~ /^--(user|proxy-user)=/) { t[i] = up(x, ":"); continue }
+                if (x == "-b" || lt == "--cookie") { skip = "cookie"; continue } }
+            else if (prog ~ /^(redis|valkey)-cli$/) { if (x == "-a") { skip = "all"; continue } if (x ~ /^-a./) { t[i] = "-a***"; continue } }
+            else if (prog ~ /^ldap/) { if (x ~ /^-[a-zA-Z]*w$/ || (prog == "ldappasswd" && x ~ /^-[sa]$/)) { skip = "all"; continue } if (x ~ /^-w./) { t[i] = "-w***"; continue } }
+            else if (prog ~ /^(smb|rpc|net$)/) { if (x == "-U" || lt == "--user") { skip = "%"; continue } if (x ~ /^-U./ || lt ~ /^--user=/) { t[i] = up(x, "%"); continue } }
+            else if (prog ~ /^(mosquitto_|sqlcmd|bcp|tsql|isql|ipmitool|zip|unzip)/) { if (x == "-P") { skip = "all"; continue } if (x ~ /^-P./) { t[i] = "-P***"; continue } }
+            else if (prog ~ /^7z/) { if (x ~ /^-p./) { t[i] = "-p***"; continue } }
+            else if (prog ~ /^(plink|pscp|psftp)$/) { if (x == "-pw") { skip = "all"; continue } }
+            else if (prog ~ /^snmp/) { if (x ~ /^-[cAX]$/) { skip = "all"; continue } if (x ~ /^-[cAX]./) { t[i] = substr(x, 1, 2) "***"; continue } }
+            else if (prog == "lftp") { if (x == "-u") { skip = ","; continue } }
+            else if (prog ~ /^(useradd|usermod)$/) { if (x == "-p") { skip = "all"; continue } }
+            else if (prog ~ /freerdp/) { if (lt ~ /^\/p:/) { t[i] = "/p:***"; continue } }
+            else if (prog == "sqlplus") { if (x ~ /^[^\/@-][^\/@]*\/./) { q = index(x, "/"); k = index(x, "@"); t[i] = substr(x, 1, q) "***" (k > q ? substr(x, k) : ""); continue } }
+            else if (prog == "openssl") { if (x ~ /^-[kK]$/) { skip = "all"; continue } }
+            if (prog == "htpasswd" && i == n && n > 3) { t[i] = "***"; continue }
+            if (lt ~ /^pass:./) { t[i] = "pass:***"; continue }
+            if (length(x) > 20 && x ~ /^(gh[pousr]_|github_pat_|glpat-|xox[abeoprs]-|sk-|hvs\.|AKIA|ASIA|eyJ[A-Za-z0-9_-]*\.)/) { t[i] = "***"; continue }
+            # --password=anything up to the end of the argument, then key=value pairs and URLs inside it
+            if (lt ~ /^-?-?[a-z0-9_.-]*(password|passwd|passphrase|pwd|token|secret|api[-_]?key|access[-_]?key|bindpw)[a-z0-9_.-]*[=:]/) { k = index(x, "="); q = index(x, ":"); if (!k || (q && q < k)) k = q; t[i] = substr(x, 1, k) "***"; continue }
+            t[i] = url(kv(x)) } }
+    { n = split($6, t, "\001"); while (n > 0 && t[n] == "") n--
+      if (n == 1) { one = t[1]; n = split(one, t, " "); red(t, n, 1) } else red(t, n, 0)
+      o = ""; for (i = 1; i <= n; i++) o = o (i > 1 ? " " : "") t[i]
+      $6 = substr(o, 1, 400); print }' "$W/procs.tsv" > "$W/procs.tmp" && mv "$W/procs.tmp" "$W/procs.tsv"
 }
 
 # owner_batch IN OUT : IN = one path per line -> OUT = "path<TAB>package" (merged /usr aware)
@@ -63,7 +122,8 @@ collect_processes_view() {
             if (exe ~ /^memfd:|^\/memfd:/) fl=fl "runs from memory (memfd);"
             if ($2 ~ /^(sh|bash|dash|ash|zsh|python[0-9.]*|perl|php[0-9.]*|node|ruby)$/ && c ~ / \/(tmp|var\/tmp|dev\/shm)\//) fl=fl "script in a temporary folder;"
             lc=tolower(c)
-            if (lc ~ /\/dev\/tcp\/|bash -i|sh -i|nc(at)? .*-e |socat .*exec|python[0-9.]* -c .*socket|perl -e .*socket|php -r .*fsockopen/) fl=fl "reverse-shell pattern;"
+            # the shell and nc must be whole words: "ssh -i key" and "rsync -e ssh" are not reverse shells
+            if (lc ~ /\/dev\/(tcp|udp)\/|(^|[^a-z0-9_.-])(ba|da|z|k|a)?sh -i( |$)|(^|[^a-z0-9_.-])(nc|ncat|netcat)(\.[a-z]+)?( .*)? -[a-z]*e |(^|[^a-z0-9_.-])socat .*exec|python[0-9.]* -c .*socket|perl -e .*socket|php -r .*fsockopen/) fl=fl "reverse-shell pattern;"
             if (lc ~ /xmrig|minerd|cpuminer|stratum\+tcp|cryptonight|kdevtmpfsi|kinsing|ethminer|nbminer|lolminer/) fl=fl "crypto-miner pattern;"
             if (c ~ /^\[/ && exe != "") fl=fl "named like a kernel thread;"
             o=(exe in own) ? own[exe] : ""
@@ -528,17 +588,21 @@ collect_apps() {
 sw_eol_date() {  # component major.minor -> YYYY-MM-DD
     case "$1:$2" in
         PHP:5.*) echo 2018-12-31 ;; PHP:7.0) echo 2019-01-10 ;; PHP:7.1) echo 2019-12-01 ;; PHP:7.2) echo 2020-11-30 ;; PHP:7.3) echo 2021-12-06 ;; PHP:7.4) echo 2022-11-28 ;;
-        PHP:8.0) echo 2023-11-26 ;; PHP:8.1) echo 2025-12-31 ;; PHP:8.2) echo 2026-12-31 ;; PHP:8.3) echo 2027-12-31 ;; PHP:8.4) echo 2028-12-31 ;;
+        PHP:8.0) echo 2023-11-26 ;; PHP:8.1) echo 2025-12-31 ;; PHP:8.2) echo 2026-12-31 ;; PHP:8.3) echo 2027-12-31 ;; PHP:8.4) echo 2028-12-31 ;; PHP:8.5) echo 2029-12-31 ;; PHP:8.6) echo 2030-12-31 ;;
         Python:2.*) echo 2020-01-01 ;; Python:3.5) echo 2020-09-13 ;; Python:3.6) echo 2021-12-23 ;; Python:3.7) echo 2023-06-27 ;; Python:3.8) echo 2024-10-07 ;; Python:3.9) echo 2025-10-31 ;;
-        Python:3.10) echo 2026-10-31 ;; Python:3.11) echo 2027-10-31 ;; Python:3.12) echo 2028-10-31 ;; Python:3.13) echo 2029-10-31 ;;
+        Python:3.10) echo 2026-10-31 ;; Python:3.11) echo 2027-10-31 ;; Python:3.12) echo 2028-10-31 ;; Python:3.13) echo 2029-10-31 ;; Python:3.14) echo 2030-10-31 ;; Python:3.15) echo 2031-10-31 ;;
         Node.js:10) echo 2021-04-30 ;; Node.js:12) echo 2022-04-30 ;; Node.js:14) echo 2023-04-30 ;; Node.js:16) echo 2023-09-11 ;; Node.js:18) echo 2025-04-30 ;;
-        Node.js:20) echo 2026-04-30 ;; Node.js:22) echo 2027-04-30 ;; Node.js:24) echo 2028-04-30 ;; Node.js:1[13579]|Node.js:2[13]) echo 2025-06-01 ;;
+        Node.js:20) echo 2026-04-30 ;; Node.js:22) echo 2027-04-30 ;; Node.js:24) echo 2028-04-30 ;; Node.js:25) echo 2026-06-01 ;; Node.js:26) echo 2029-04-30 ;; Node.js:1[13579]|Node.js:2[13]) echo 2025-06-01 ;;
         PostgreSQL:9.*) echo 2021-11-11 ;; PostgreSQL:10) echo 2022-11-10 ;; PostgreSQL:11) echo 2023-11-09 ;; PostgreSQL:12) echo 2024-11-21 ;; PostgreSQL:13) echo 2025-11-13 ;;
-        PostgreSQL:14) echo 2026-11-12 ;; PostgreSQL:15) echo 2027-11-11 ;; PostgreSQL:16) echo 2028-11-09 ;; PostgreSQL:17) echo 2029-11-08 ;;
-        MySQL:5.5) echo 2018-12-31 ;; MySQL:5.6) echo 2021-02-01 ;; MySQL:5.7) echo 2023-10-31 ;; MySQL:8.0) echo 2026-04-30 ;; MySQL:8.4) echo 2032-04-30 ;;
+        PostgreSQL:14) echo 2026-11-12 ;; PostgreSQL:15) echo 2027-11-11 ;; PostgreSQL:16) echo 2028-11-09 ;; PostgreSQL:17) echo 2029-11-08 ;; PostgreSQL:18) echo 2030-11-14 ;; PostgreSQL:19) echo 2031-11-19 ;;
+        MySQL:5.5) echo 2018-12-31 ;; MySQL:5.6) echo 2021-02-01 ;; MySQL:5.7) echo 2023-10-31 ;; MySQL:8.0) echo 2026-04-30 ;; MySQL:8.4) echo 2032-04-30 ;; MySQL:8.1) echo 2023-10-25 ;; MySQL:8.2) echo 2024-01-16 ;; MySQL:8.3) echo 2024-04-30 ;;
+        MySQL:9.0) echo 2024-10-15 ;; MySQL:9.1) echo 2025-01-21 ;; MySQL:9.2) echo 2025-04-15 ;; MySQL:9.3) echo 2025-07-22 ;; MySQL:9.4) echo 2025-10-21 ;; MySQL:9.5) echo 2026-01-20 ;; MySQL:9.6) echo 2026-04-21 ;; MySQL:9.7) echo 2034-04-30 ;;
         MariaDB:10.3) echo 2023-05-25 ;; MariaDB:10.4) echo 2024-06-18 ;; MariaDB:10.5) echo 2025-06-24 ;; MariaDB:10.6) echo 2026-07-06 ;; MariaDB:10.11) echo 2028-02-16 ;; MariaDB:11.4) echo 2029-05-29 ;;
+        MariaDB:10.7) echo 2023-02-09 ;; MariaDB:10.8) echo 2023-05-20 ;; MariaDB:10.9) echo 2023-08-22 ;; MariaDB:10.10) echo 2023-11-17 ;; MariaDB:11.0) echo 2024-06-06 ;; MariaDB:11.1) echo 2024-08-21 ;;
+        MariaDB:11.2) echo 2024-11-21 ;; MariaDB:11.3) echo 2024-05-29 ;; MariaDB:11.5) echo 2024-11-21 ;; MariaDB:11.6) echo 2025-02-13 ;; MariaDB:11.7) echo 2025-05-12 ;; MariaDB:11.8) echo 2028-06-04 ;;
+        MariaDB:12.0) echo 2025-11-18 ;; MariaDB:12.1) echo 2026-02-13 ;; MariaDB:12.2) echo 2026-05-28 ;; MariaDB:12.3) echo 2029-06-12 ;;
         MariaDB:10.[0-2]|MariaDB:5.*) echo 2022-05-20 ;;
-        "Apache Tomcat:7."*) echo 2021-03-31 ;; "Apache Tomcat:8.0") echo 2018-06-30 ;; "Apache Tomcat:8.5") echo 2024-03-31 ;; "Apache Tomcat:10.0") echo 2022-10-31 ;;
+        "Apache Tomcat:7."*) echo 2021-03-31 ;; "Apache Tomcat:8.0") echo 2018-06-30 ;; "Apache Tomcat:8.5") echo 2024-03-31 ;; "Apache Tomcat:10.0") echo 2022-10-31 ;; "Apache Tomcat:9.0") echo 2027-03-31 ;;
         "Apache httpd:2.2"|"Apache httpd:2.0") echo 2018-01-01 ;;
     esac
 }

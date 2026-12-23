@@ -80,8 +80,8 @@ Download **`HardenAudit-Linux-<version>.tar.gz`** (or `.zip`) from the
 [Releases](../../releases) page and check it against `SHA256SUMS.txt`.
 
 ```sh
-tar xzf HardenAudit-Linux-1.1.0.tar.gz
-cd HardenAudit-Linux-1.1.0
+tar xzf HardenAudit-Linux-1.1.1.tar.gz
+cd HardenAudit-Linux-1.1.1
 sudo sh hardenaudit-linux.sh
 ```
 
@@ -296,6 +296,8 @@ The audit's own processes are marked "this audit" and never judged.
 
 | | |
 |---|---|
+| `tests/run_tests.sh` | unit tests of the collectors and the report writer on crafted input; any shell and any awk (`HA_TEST_AWK="busybox awk"`) |
+| `tests/seeded_run.sh <dir>` + `tests/check_seeded.py <dir>` | end to end on a **disposable** machine: seeds accounts, sudo rules, secrets in command lines and SSH guesses, then checks what the audit reports and masks |
 | `build/check_output.py <dir>` | JSON parses, CSV has its BOM, no template placeholder left, IDs unique, every failed finding has risk / recommendation / reference / evidence, no awk error recorded with `HA_DEBUG=1` |
 | `build/ui_audit.py <report.html>` | Playwright + Chrome: every view, tab, sort, export, print, theme and search, no sideways scroll at 390 / 768 / 1280 px, no JavaScript error |
 | `build/readme_gif.py <report.html> <out.gif>` | records the animated GIF shown at the top of this README |

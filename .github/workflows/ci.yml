@@ -34,7 +34,16 @@ jobs:
           echo "all scripts parse"
 
       - name: Python helpers compile
-        run: python3 -m py_compile build/*.py
+        run: python3 -m py_compile build/*.py tests/*.py
+
+      - name: Unit tests on every shell and awk
+        run: |
+          sudo apt-get install -y -q gawk mawk
+          for s in dash bash "busybox sh"; do
+            for a in mawk gawk "busybox awk"; do
+              HA_TEST_AWK="$a" $s tests/run_tests.sh || { echo "::error::unit tests failed with $s / $a"; exit 1; }
+            done
+          done
 
       # The Linux report template is generated from the Windows one: it must be up to date.
       - uses: actions/checkout@v4
@@ -56,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["debian:12", "ubuntu:24.04", "ubuntu:20.04", "alpine:3.20", "rockylinux:9", "fedora:42"]
+        image: ["debian:12", "ubuntu:24.04", "ubuntu:20.04", "alpine:3.20", "rockylinux:9", "fedora:42", "debian:13", "archlinux:latest"]
     steps:
       - uses: actions/checkout@v4
 
@@ -68,6 +77,19 @@ jobs:
 
       - name: Check the outputs
         run: sudo python3 build/check_output.py out
+
+      - name: Unit tests inside the container
+        run: docker run --rm -v "$PWD:/src:ro" "${{ matrix.image }}" sh /src/tests/run_tests.sh
+
+      # accounts, sudo rule, SGID file, secrets in command lines and SSH guesses are added to the
+      # container, then the real audit has to report (and mask) them
+      - name: Seeded run
+        run: |
+          mkdir -p seeded
+          docker run --rm -e HA_DEBUG=1 -e HA_DISPOSABLE=yes -v "$PWD:/src:ro" -v "$PWD/seeded:/out" "${{ matrix.image }}" \
+            sh /src/tests/seeded_run.sh /out --no-lynis
+          sudo python3 tests/check_seeded.py seeded
+          sudo python3 build/check_output.py seeded
 
   host:
     name: Full run on Ubuntu VM (with Lynis) and report UI
@@ -97,3 +119,10 @@ jobs:
           name: ubuntu-runner-report
           path: report.html
           retention-days: 7
+
+      # last step: it changes the (disposable) runner
+      - name: Seeded run on the VM
+        run: |
+          sudo HA_DEBUG=1 HA_DISPOSABLE=yes sh tests/seeded_run.sh "$RUNNER_TEMP/seeded" --no-lynis
+          sudo python3 tests/check_seeded.py "$RUNNER_TEMP/seeded"
+          sudo python3 build/check_output.py "$RUNNER_TEMP/seeded"

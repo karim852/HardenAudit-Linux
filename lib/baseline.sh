@@ -372,7 +372,7 @@ baseline_s6() {
     if [ -n "$SYSLOG_D" ] || [ "$JD_PERSIST" = yes ]; then cis $S 6.02 Medium "A logging service is running (journald persistent or syslog)" "rsyslog / syslog-ng / journald" "$P" "${SYSLOG_D:-journald}"
     elif [ -n "$CONTAINER" ]; then cis $S 6.02 Medium "A logging service is running (journald persistent or syslog)" "rsyslog / syslog-ng / journald" "$NA" "container (stdout logging)"
     else cis $S 6.02 Medium "A logging service is running (journald persistent or syslog)" "rsyslog / syslog-ng / journald" "$F" "none"; fi
-    _f=$(awk -F '\t' '$2=="yes" { print $1 }' "$W/fwd.tsv" | head -3 | tr '\n' ' ')
+    _f=$(awk -F '\t' '$2=="yes" && $4!="" && $4 !~ /^not found/ { print $1 }' "$W/fwd.tsv" | head -3 | tr '\n' ' ')
     [ -n "$_f" ] || _f=$(awk -F '\t' '$2 ~ /SIEM/ && $3=="Running" { print $1 }' "$W/agents.tsv" | head -3 | tr '\n' ' ')
     if [ -n "$_f" ]; then cis $S 6.03 Medium "Logs are sent to a remote log host / SIEM" "remote syslog, journal-upload or SIEM agent" "$P" "$_f"; else cis $S 6.03 Medium "Logs are sent to a remote log host / SIEM" "remote syslog, journal-upload or SIEM agent" "$F" "no remote destination found"; fi
     if [ -z "$LOG_WORLD" ]; then cis $S 6.04 Low "Log files are not readable by all users" "no 'other' read access in /var/log" "$P" "OK"; else cis $S 6.04 Low "Log files are not readable by all users" "no 'other' read access in /var/log" "$F" "$(printf '%s' "$LOG_WORLD" | cut -d'|' -f1-5 | tr '|' ' ')"; fi
