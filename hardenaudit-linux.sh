@@ -34,8 +34,9 @@ HA_LOCALE="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"   # the auditor's locale, only to 
 LC_ALL=C; export LC_ALL
 PATH_ORIG=${PATH:-}
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}; export PATH
-VERSION="1.1.1"
+VERSION="1.1.2"
 
+unset CDPATH   # "cd" prints the folder when CDPATH is set
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=""; STALE_DAYS=45; PSEUDO=0; QUICK=0; NO_LYNIS=0; EVENT_DAYS=7; EVENT_MAX=300000; CANARY=0; NO_OPEN=0; ASSUME_HOST=0; PLAIN=0
 FS_TIMEOUT=300; LYNIS_TIMEOUT=120000   # seconds
@@ -62,7 +63,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 case "$STALE_DAYS" in ''|*[!0-9]*) echo "--stale-days needs a number" >&2; exit 2 ;; esac
-case "$LYNIS_TIMEOUT" in ''|*[!0-9]*|0) echo "--lynis-timeout needs a number of seconds (> 0)" >&2; exit 2 ;; esac
+case "$LYNIS_TIMEOUT" in *[!0-9]*) LYNIS_TIMEOUT="" ;; esac
+case "$LYNIS_TIMEOUT" in *[1-9]*) ;; *) echo "--lynis-timeout needs a number of seconds (> 0)" >&2; exit 2 ;; esac
 case "$EVENT_DAYS" in ''|*[!0-9]*) echo "--event-days needs a number" >&2; exit 2 ;; esac
 
 for _l in common ui collect extra baseline findings lynis report; do
@@ -98,6 +100,7 @@ W=$(mktemp -d 2>/dev/null || { _d="/tmp/hardenaudit.$$"; mkdir -m 700 "$_d" && e
 [ -d "$W" ] || { echo "Cannot create a working folder" >&2; exit 1; }
 trap 'ui_cleanup; rm -rf "$W"' EXIT
 trap 'ui_cleanup; echo; echo "Interrupted: no report written." >&2; exit 130' INT TERM HUP
+trap 'trap "" PIPE; exit 141' PIPE   # output piped to a command that stopped (| head): still clean up
 : > "$W/errors.tsv"
 
 GENERATED=$(date '+%Y-%m-%d %H:%M')
@@ -167,6 +170,14 @@ if [ "$UI" = 1 ]; then
 fi
 build_kv
 
+# A full disk must not end as a report with silent gaps
+give_up() {  # give_up MESSAGE
+    [ "$UI" = 1 ] && [ "$UI_ACTIVE" = 1 ] && ui_done fail "not written" "$C_HIGH"
+    echo "ERROR: $1" >&2; exit 1
+}
+{ head -c 262144 /dev/zero > "$W/space_test"; } 2>/dev/null || give_up "no space left in the working folder ($W): the results would be incomplete. Free some space or set TMPDIR to another folder, then run the audit again. No report written."
+rm -f "$W/space_test"
+
 # ---------------------------------------------------------------- outputs
 HOST_LABEL=$HOSTNAME_S; [ "$PSEUDO" = 1 ] && HOST_LABEL="HOST-01"
 BASE="hardenaudit-linux_${HOST_LABEL}_${STAMP}"
@@ -179,8 +190,8 @@ if [ "$PSEUDO" = 1 ]; then
     { printf 'Original;Pseudonym\n'; awk -F '\t' '{ print $1 ";" $2 }' "$W/map.tsv"; } > "$MAPDIR/mapping_${STAMP}.csv"
 fi
 HTML="$OUT/$BASE.html"; CSV="$OUT/${BASE}_findings.csv"; JSON="$OUT/${BASE}_data.json"
-write_html "$W/data.json" "$HTML"
-cp "$W/findings.csv" "$CSV"; cp "$W/data.json" "$JSON"
+{ write_html "$W/data.json" "$HTML" && [ "$(tail -n 1 "$HTML")" = "</html>" ] && cp "$W/findings.csv" "$CSV" && cp "$W/data.json" "$JSON"; } 2>/dev/null ||
+    { rm -f "$HTML" "$CSV" "$JSON"; give_up "cannot write the report to $OUT (disk full or read-only?). Use -o to choose another folder. No report written."; }
 [ -s "$W/lynis-report.dat" ] && [ "$PSEUDO" != 1 ] && cp "$W/lynis-report.dat" "$OUT/${BASE}_lynis-report.dat"
 # give the files back to the auditor when run through sudo (they stay private: mode 600)
 # The results folder itself is given back only when this run created it: never chown a folder
@@ -245,7 +256,7 @@ if [ "$UI" = 1 ]; then
     printf '  %s%-9s%s%s%s%s\n' "$C_D" report "$C_R" "$C_A" "$(basename "$HTML")" "$C_R"
     printf '  %s%-9s%s%s\n' "$C_D" csv "$C_R" "$(basename "$CSV")"
     printf '  %s%-9s%s%s\n' "$C_D" json "$C_R" "$(basename "$JSON")"
-    [ "$PSEUDO" = 1 ] && printf '  %s%-9s%s%s_mapping_KEEP_ON_SITE  keep on site, never send it with the report%s\n' "$C_D" mapping "$C_R" "$C_WARN" "$C_R"
+    [ "$PSEUDO" = 1 ] && printf '  %s%-9s%s%s_mapping_KEEP_ON_SITE  %s%s\n' "$C_D" mapping "$C_R" "$C_WARN" "$([ "$UI_COLS" -ge 80 ] && echo 'keep on site, never send it with the report' || echo '(never send it)')" "$C_R"
     [ "$_ne" -gt 0 ] && printf '  %s%-9s%s%s (see "Method & limits")\n' "$C_D" notes "$C_R" "$_ne"
     printf '\n  %s%s CONFIDENTIAL%s %s%s these files describe security weaknesses of the host%s\n\n' "$C_WARN" "$G_WARN" "$C_R" "$C_D" "$G_DOT" "$C_R"
     if open_report "$HTML"; then

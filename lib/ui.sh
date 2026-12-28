@@ -52,7 +52,7 @@ ui_init() {
 # Restores the terminal (cursor, colours); called on exit and on Ctrl+C.
 ui_cleanup() {
     [ "$UI" = 1 ] || return 0
-    if [ -n "$UI_SPID" ]; then kill "$UI_SPID" 2>/dev/null; wait "$UI_SPID" 2>/dev/null; UI_SPID=""; printf '\r\033[K'; fi
+    _ui_pause
     UI_ACTIVE=0
     printf '%s\033[?25h' "$C_R"
 }
@@ -84,7 +84,7 @@ ui_banner() {
                for _c in H a r d e n A u d i t; do printf '%s' "$_c"; [ "$UI_TICK" = 1 ] || sleep 0.01; done
                printf '%s  %s%s\n' "$C_R$C_D" "$VERSION" "$C_R" ;;
             2) printf '%sLinux security audit%s\n' "$C_A" "$C_R" ;;
-            3) printf '%sread-only %s nothing is changed on this host%s\n' "$C_D" "$G_DOT" "$C_R" ;;
+            3) if [ "$UI_COLS" -ge 66 ]; then printf '%sread-only %s nothing is changed on this host%s\n' "$C_D" "$G_DOT" "$C_R"; else printf '%sread-only%s\n' "$C_D" "$C_R"; fi ;;
             *) echo ;;
         esac
         [ "$UI_TICK" = 1 ] || sleep 0.04
@@ -146,10 +146,12 @@ ui_step() {  # ui_step LABEL [WATCHFILE]
     : > "$W/ui_sub"
     _ui_resume
 }
-_ui_pause() { if [ -n "$UI_SPID" ]; then kill "$UI_SPID" 2>/dev/null; wait "$UI_SPID" 2>/dev/null; UI_SPID=""; printf '\r\033[K'; fi; }
+# KILL, not TERM: on a step that ends at once, TERM can reach the spinner before its trap is set.
+# The signal is then lost and wait never returns.
+_ui_pause() { if [ -n "$UI_SPID" ]; then kill -9 "$UI_SPID" 2>/dev/null; wait "$UI_SPID" 2>/dev/null; UI_SPID=""; printf '\r\033[K'; fi; }
 _ui_resume() {
     [ "$UI_ACTIVE" = 1 ] || return 0
-    _ui_spin "$UI_LABEL" "$(( UI_T0 / 1000 ))" "$UI_WATCH" &
+    _ui_spin "$UI_LABEL" "$(( UI_T0 / 1000 ))" "$UI_WATCH" 2>/dev/null &
     UI_SPID=$!
 }
 
@@ -159,7 +161,7 @@ ui_done() {  # ui_done [ok|warn|fail] [NOTE] [NOTE_COLOUR]
     _ui_pause; UI_ACTIVE=0
     _el=$(_ui_fmt_ms $(( $(_ui_now_ms) - UI_T0 )))
     case "${1:-ok}" in warn) _m="$C_WARN$G_WARN" ;; fail) _m="$C_HIGH$G_FAIL" ;; *) _m="$C_A$G_DONE" ;; esac
-    _col=36; [ $((UI_COLS - 44)) -lt "$_col" ] && _col=$((UI_COLS - 44)); [ "$_col" -lt 16 ] && _col=16
+    _col=36; [ $((UI_COLS - 38)) -lt "$_col" ] && _col=$((UI_COLS - 38)); [ "$_col" -lt 16 ] && _col=16
     _lab=$UI_LABEL; [ ${#_lab} -gt $((_col - 2)) ] && _lab="$(_ui_cut "$_lab" $((_col - 3)))."
     _lead=""; _i=${#_lab}; while [ "$_i" -lt "$_col" ]; do _lead="$_lead$G_DOT"; _i=$((_i + 1)); done
     _note=${2:-}; _room=$((UI_COLS - _col - 9 - ${#_el} - 2)); [ ${#_note} -gt "$_room" ] && _note="$(_ui_cut "$_note" $((_room - 1)))."
@@ -170,7 +172,7 @@ ui_done() {  # ui_done [ok|warn|fail] [NOTE] [NOTE_COLOUR]
 # Findings per category (from findings.tsv): counts, then the High / Critical ones listed.
 ui_categories() {
     [ "$UI" = 1 ] || return 0
-    _col=36; [ $((UI_COLS - 44)) -lt "$_col" ] && _col=$((UI_COLS - 44)); [ "$_col" -lt 16 ] && _col=16
+    _col=36; [ $((UI_COLS - 38)) -lt "$_col" ] && _col=$((UI_COLS - 38)); [ "$_col" -lt 16 ] && _col=16
     awk -F '\t' '!seen[$2]++ { print $2 }' "$W/findings.tsv" | while IFS= read -r _cat; do
         awk -F '\t' -v c="$_cat" -v col="$_col" -v w="$UI_COLS" -v A="$C_A" -v R="$C_R" -v T="$C_T" -v D="$C_D" \
             -v CR="$C_CRIT" -v H="$C_HIGH" -v M="$C_MED" -v L="$C_LOW" -v OK="$C_OK" -v gd="$G_DONE" -v gw="$G_WARN" -v dot="$G_DOT" '
@@ -234,6 +236,9 @@ ui_severity_strip() {  # ui_severity_strip CRIT HIGH MED LOW PASSED INFO
         if [ $((_used + 1 + ${#_txt})) -gt "$UI_COLS" ]; then printf '\n           '; _used=11; fi
         printf '%s%s%s%s' "$_c" "$G_DONE" "$C_R" "$_txt"; _used=$((_used + 1 + ${#_txt}))
     done
-    [ "$6" -gt 0 ] && printf '%s+%s info%s' "$C_D" "$6" "$C_R"
+    if [ "$6" -gt 0 ]; then
+        [ $((_used + 6 + ${#6})) -gt "$UI_COLS" ] && printf '\n           '
+        printf '%s+%s info%s' "$C_D" "$6" "$C_R"
+    fi
     echo
 }
