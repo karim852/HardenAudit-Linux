@@ -12,19 +12,34 @@ joinl() { head -n "${1:-6}" | awk -v m="${1:-6}" 'NF { o=o (o?"; ":"") $0; n++ }
 eol_info() {  # prints "YYYY-MM-DD;label" for the OS release, empty when unknown
     _v=$OS_VER
     case "$OS_ID" in
-        ubuntu) case "$_v" in 12.04) echo "2017-04-28;standard support";; 14.04) echo "2019-04-30;standard support";; 16.04) echo "2021-04-30;standard support";; 18.04) echo "2023-05-31;standard support";; 20.04) echo "2025-05-31;standard support";;
-                22.04) echo "2027-06-30;standard support";; 24.04) echo "2029-05-31;standard support";; 26.04) echo "2031-05-29;standard support";; 23.04) echo "2024-01-25;interim release support";; 23.10) echo "2024-07-11;interim release support";;
-                24.10) echo "2025-07-10;interim release support";; 25.04) echo "2026-01-15;interim release support";; 25.10) echo "2026-07-09;interim release support";; 26.10) echo "2027-07-15;interim release support";; esac ;;
-        debian) case "${_v%%.*}" in 6) echo "2016-02-29;LTS";; 7) echo "2018-05-31;LTS";; 8) echo "2020-06-30;LTS";; 9) echo "2022-06-30;LTS";; 10) echo "2024-06-30;LTS";; 11) echo "2026-08-31;LTS";; 12) echo "2028-06-30;LTS";; 13) echo "2030-06-30;LTS";; esac ;;
-        rhel|rocky|almalinux|ol|eurolinux|circle) case "${_v%%.*}" in 5) echo "2017-03-31;maintenance support";; 6) echo "2020-11-30;maintenance support";; 7) echo "2024-06-30;maintenance support";; 8) echo "2029-05-31;maintenance support";; 9) echo "2032-05-31;maintenance support";; 10) echo "2035-05-31;maintenance support";; esac ;;
-        centos) case "${_v%%.*}" in 6) echo "2020-11-30;support";; 7) echo "2024-06-30;support";; 8) case "$OS_NAME" in *Stream*) echo "2024-05-31;CentOS Stream support";; *) echo "2021-12-31;support";; esac ;; 9) echo "2027-05-31;CentOS Stream support";; 10) echo "2030-05-31;CentOS Stream support";; esac ;;
-        alpine) _m=$(printf '%s' "$_v" | cut -d. -f1,2); case "$_m" in 3.14) echo "2023-05-01;security support";; 3.15) echo "2023-11-01;security support";; 3.16) echo "2024-05-23;security support";; 3.17) echo "2024-11-22;security support";;
+        ubuntu) case "$_v" in 12.04) echo "2017-04-28;standard support";; 14.04) echo "2019-04-25;standard support";; 16.04) echo "2021-04-30;standard support";; 18.04) echo "2023-05-31;standard support";; 20.04) echo "2025-05-31;standard support";;
+                22.04) echo "2027-06-01;standard support";; 24.04) echo "2029-05-31;standard support";; 26.04) echo "2031-05-29;standard support";;
+                12.10) echo "2014-05-16;interim release support";; 13.04) echo "2014-01-27;interim release support";; 13.10) echo "2014-07-17;interim release support";; 14.10) echo "2015-07-23;interim release support";; 15.04) echo "2016-02-04;interim release support";;
+                15.10) echo "2016-07-28;interim release support";; 16.10) echo "2017-07-20;interim release support";; 17.04) echo "2018-01-13;interim release support";; 17.10) echo "2018-07-19;interim release support";; 18.10) echo "2019-07-18;interim release support";;
+                19.04) echo "2020-01-23;interim release support";; 19.10) echo "2020-07-17;interim release support";; 20.10) echo "2021-07-22;interim release support";; 21.04) echo "2022-01-20;interim release support";; 21.10) echo "2022-07-14;interim release support";;
+                22.10) echo "2023-07-20;interim release support";; 23.04) echo "2024-01-25;interim release support";; 23.10) echo "2024-07-11;interim release support";; 24.10) echo "2025-07-10;interim release support";; 25.04) echo "2026-01-15;interim release support";;
+                25.10) echo "2026-07-09;interim release support";; 26.10) echo "2027-07-15;interim release support";; esac ;;
+        debian|raspbian) case "${_v%%.*}" in 6) echo "2016-02-29;LTS";; 7) echo "2018-05-31;LTS";; 8) echo "2020-06-30;LTS";; 9) echo "2022-06-30;LTS";; 10) echo "2024-06-30;LTS";; 11) echo "2026-08-31;LTS";; 12) echo "2028-06-30;LTS";; 13) echo "2030-06-30;LTS";; esac ;;
+        rhel|rocky|almalinux|circle) case "${_v%%.*}" in 5) echo "2017-03-31;maintenance support";; 6) echo "2020-11-30;maintenance support";; 7) echo "2024-06-30;maintenance support";; 8) echo "2029-05-31;maintenance support";; 9) echo "2032-05-31;maintenance support";; 10) echo "2035-05-31;maintenance support";; esac ;;
+        ol) case "${_v%%.*}" in 6) echo "2021-03-31;Premier Support";; 7) echo "2024-12-31;Premier Support";; 8) echo "2029-07-31;Premier Support";; 9) echo "2032-06-30;Premier Support";; 10) echo "2035-06-30;Premier Support";; esac ;;
+        eurolinux) case "${_v%%.*}" in 6) echo "2020-12-31;support";; 7) echo "2024-07-31;support";; 8|9) echo "2024-11-03;support (distribution discontinued)";; esac ;;
+        scientific) case "${_v%%.*}" in 6) echo "2020-11-30;support";; 7) echo "2024-06-30;support";; esac ;;
+        centos) case "${_v%%.*}" in 5) echo "2017-03-31;support";; 6) echo "2020-11-30;support";; 7) echo "2024-06-30;support";; 8) case "$OS_NAME" in *Stream*) echo "2024-05-31;CentOS Stream support";; *) echo "2021-12-31;support";; esac ;; 9) echo "2027-05-31;CentOS Stream support";; 10) echo "2030-05-31;CentOS Stream support";; esac ;;
+        alpine) _m=$(printf '%s' "$_v" | cut -d. -f1,2); case "$_m" in 3.0) echo "2016-05-01;security support";; 3.1) echo "2016-11-01;security support";; 3.2) echo "2017-05-01;security support";; 3.3) echo "2017-11-01;security support";; 3.4) echo "2018-05-01;security support";; 3.5) echo "2018-11-01;security support";;
+                3.6) echo "2019-05-01;security support";; 3.7) echo "2019-11-01;security support";; 3.8) echo "2020-05-01;security support";; 3.9) echo "2020-11-01;security support";; 3.10) echo "2021-05-01;security support";; 3.11) echo "2021-11-01;security support";; 3.12) echo "2022-05-01;security support";; 3.13) echo "2022-11-01;security support";;
+                3.14) echo "2023-05-01;security support";; 3.15) echo "2023-11-01;security support";; 3.16) echo "2024-05-23;security support";; 3.17) echo "2024-11-22;security support";;
                 3.18) echo "2025-05-09;security support";; 3.19) echo "2025-11-01;security support";; 3.20) echo "2026-04-01;security support";; 3.21) echo "2026-11-01;security support";; 3.22) echo "2027-05-01;security support";; 3.23) echo "2027-11-01;security support";; 3.24) echo "2028-06-01;security support";; 3.25) echo "2028-11-01;security support";; esac ;;
-        fedora) case "$_v" in 3[0-7]) echo "2023-11-14;support";; 38) echo "2024-05-21;support";; 39) echo "2024-11-26;support";; 40) echo "2025-05-13;support";; 41) echo "2025-12-15;support";; 42) echo "2026-05-27;support";; 43) echo "2026-12-02;support";; 44) echo "2027-06-02;support";; 45) echo "2027-12-08;support (date approximate)";; esac ;;
-        opensuse-leap) case "$_v" in 15.4) echo "2023-12-31;support";; 15.5) echo "2024-12-31;support";; 15.6) echo "2026-04-30;support";; 16.0) echo "2027-10-31;support (date approximate)";; 16.1) echo "2028-11-30;support (date approximate)";; esac ;;
-        sles|sled) case "$_v" in 11.*) echo "2019-03-31;general support";; 12.[0-4]*) echo "2021-06-30;general support";; 12.5) echo "2024-10-31;general support";; 15|15.[0-3]) echo "2022-12-31;general support";; 15.4) echo "2023-12-31;general support";; 15.5) echo "2024-12-31;general support";; 15.6) echo "2025-12-31;general support";; 15.7) echo "2031-07-31;general support";; 16.0) echo "2027-11-30;general support";; 16.1) echo "2028-11-30;general support";; esac ;;
-        linuxmint) case "${_v%%.*}" in 19) echo "2023-04-30;support";; 20) echo "2025-04-30;support";; 21) echo "2027-04-30;support";; 22) echo "2029-04-30;support";; esac ;;
-        amzn) case "$_v" in 2) echo "2026-06-30;support";; 2023) echo "2029-06-30;support";; esac ;;
+        fedora) case "$_v" in 28) echo "2019-05-28;support";; 29) echo "2019-11-26;support";; 30) echo "2020-05-26;support";; 31) echo "2020-11-24;support";; 32) echo "2021-05-25;support";; 33) echo "2021-11-30;support";; 34) echo "2022-06-07;support";; 35) echo "2022-12-13;support";; 36) echo "2023-05-16;support";; 37) echo "2023-12-05;support";;
+                38) echo "2024-05-21;support";; 39) echo "2024-11-26;support";; 40) echo "2025-05-13;support";; 41) echo "2025-12-15;support";; 42) echo "2026-05-27;support";; 43) echo "2026-12-02;support";; 44) echo "2027-06-02;support";; 45) echo "2027-12-08;support (date approximate)";; esac ;;
+        opensuse-leap) case "$_v" in 42.1) echo "2017-05-17;support";; 42.2) echo "2018-01-26;support";; 42.3) echo "2019-07-01;support";; 15.0) echo "2019-12-03;support";; 15.1) echo "2021-02-02;support";; 15.2) echo "2022-01-04;support";; 15.3) echo "2022-12-31;support";;
+                15.4) echo "2023-12-07;support";; 15.5) echo "2024-12-31;support";; 15.6) echo "2026-04-30;support";; 16.0) echo "2027-10-31;support (date approximate)";; 16.1) echo "2028-11-30;support (date approximate)";; esac ;;
+        sles|sled|sles_sap) case "$_v" in 11.0|11) echo "2010-12-31;general support";; 11.1) echo "2012-08-31;general support";; 11.2) echo "2014-01-31;general support";; 11.3) echo "2016-01-31;general support";; 11.4) echo "2019-03-31;general support";;
+                12|12.0) echo "2016-06-30;general support";; 12.1) echo "2017-05-31;general support";; 12.2) echo "2018-03-31;general support";; 12.3) echo "2019-06-30;general support";; 12.4) echo "2020-06-30;general support";; 12.5) echo "2024-10-31;general support";;
+                15|15.0) echo "2019-12-31;general support";; 15.1) echo "2021-01-31;general support";; 15.2) echo "2021-12-31;general support";; 15.3) echo "2022-12-31;general support";; 15.4) echo "2023-12-31;general support";; 15.5) echo "2024-12-31;general support";; 15.6) echo "2025-12-31;general support";; 15.7) echo "2031-07-31;general support";;
+                16.0) echo "2027-11-30;general support";; 16.1) echo "2028-11-30;general support";; esac ;;
+        linuxmint) case "$OS_NAME" in LMDE*) case "${_v%%.*}" in 4) echo "2022-08-01;support";; 5) echo "2024-07-01;support";; 6) echo "2026-01-01;support";; esac ;;
+                *) case "${_v%%.*}" in 18) echo "2021-04-30;support";; 19) echo "2023-04-30;support";; 20) echo "2025-04-30;support";; 21) echo "2027-04-30;support";; 22) echo "2029-04-30;support";; 27) echo "2031-04-30;support";; esac ;; esac ;;
+        amzn) case "$_v" in 201[0-8].*) echo "2023-12-31;support";; 2) echo "2026-06-30;support";; 2023) echo "2029-06-30;support";; esac ;;
     esac
 }
 
@@ -243,6 +258,7 @@ run_findings() {
         "ISO 27002:2022 8.8; CIS Controls v8 7.3, 7.4" "Package manager output after patching; patch report from the management tool." \
         "Read from the local package index without refreshing it (read-only): run the audit after the usual index update for complete results."
     if [ -z "$UPD_LAST_DAYS" ]; then _sev=Info; _r="Date of the last update unknown"
+    elif [ "$UPD_LAST_DAYS" -lt 0 ]; then _sev=Low; _r="Last package update dated $UPD_LAST, in the future: check the clock of the host"
     elif [ "$UPD_LAST_DAYS" -gt 90 ]; then _sev=High; _r="Last package update on $UPD_LAST ($UPD_LAST_DAYS days ago)"
     elif [ "$UPD_LAST_DAYS" -gt 35 ]; then _sev=Medium; _r="Last package update on $UPD_LAST ($UPD_LAST_DAYS days ago)"
     else _sev=Passed; _r="Last package update on $UPD_LAST ($UPD_LAST_DAYS days ago)"; fi
@@ -281,7 +297,7 @@ run_findings() {
         "Set guest ok = no and map to guest = Never, restrict valid users / write list to groups." \
         "ISO 27002:2022 5.15, 8.3; CIS Controls v8 3.3" "testparm -s output after remediation."
     _nr=$(awk -F '\t' '$4 ~ /no_root_squash/ { print $1 " -> " $2 }' "$W/nfs.tsv" | joinl 6)
-    _nw=$(awk -F '\t' '$4 ~ /any host|wildcard/ && $4 !~ /no_root_squash/ { print $1 " -> " $2 " (" $3 ")" }' "$W/nfs.tsv" | joinl 6)
+    _nw=$(awk -F '\t' '$4 ~ /any host|wildcard/ && $4 !~ /no_root_squash/ { print $1 " -> " $2 ($3 != "" ? " (" $3 ")" : "") }' "$W/nfs.tsv" | joinl 6)
     if [ -n "$_nr" ]; then _sev=High; _r="no_root_squash: $_nr${_nw:+; open: $_nw}"; elif [ -n "$_nw" ]; then _sev=Medium; _r="$_nw"
     elif [ -s "$W/nfs.tsv" ]; then _sev=Passed; _r="$(wc -l < "$W/nfs.tsv" | tr -d ' ') export(s), restricted"; else _sev=Passed; _r="No NFS export"; fi
     finding HA-4002 "$SH" "NFS exports open to any host or with no_root_squash" $_sev "$_r" "Exports limited to named clients, root_squash, read-only when possible" \

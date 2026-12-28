@@ -109,14 +109,18 @@ collect_processes_view() {
         rec "$W/proc_users.tsv" "$_u" "${_n:-$_u}"
     done
     # 1 pid 2 user 3 uid 4 name 5 exe 6 package 7 deleted 8 ppid 9 rssKB 10 start 11 unit 12 container 13 state 14 cmd 15 flags
-    awk -F '\t' -v OFS='\t' -v sf="$AWK_STRFTIME" -v me="$$" -v wk="$W" '
+    awk -F '\t' -v OFS='\t' -v sf="$AWK_STRFTIME" -v me="$$" '
         FILENAME==ARGV[1] { own[$1]=$2; next }
         FILENAME==ARGV[2] { un[$1]=$2; next }
+        FILENAME==ARGV[3] && !both { if (FNR==1 && pass++) both=1; else { pp[$1]=$7; cm[$1]=$6; next } }
+        both==1 { both=2; for (p=me; p in pp && p>1 && n++<50; p=pp[p]) if (p==me || cm[p] ~ /hardenaudit-linux\.sh/) mine[p]=1 }
+        function audit(p,   i) { for (i=0; i<50; i++) { if (p in mine) return 1; if (!(p in pp)) return 0; p=pp[p] } return 0 }
         $13=="yes" { next }
         {
             exe=$3; c=$6; fl=""
-            # this audit (hardenaudit-linux.sh, its sudo / shell wrappers and helpers) is not judged
-            if ($1==me || c ~ /hardenaudit-linux\.sh/ || (wk != "" && index(c, wk))) { print $1, ($4 in un ? un[$4] : $4), $4, $2, exe, ((exe in own) ? own[exe] : ""), $10, $7, $8, (($9>0 && sf=="yes") ? strftime("%Y-%m-%d %H:%M", $9) : ""), $5, $12, $11, c, "this audit"; next }
+            # this audit (this script, the sudo / shell that started it, its helpers) is not judged. The name
+            # alone is not enough: a program could hide behind it.
+            if (audit($1)) { print $1, ($4 in un ? un[$4] : $4), $4, $2, exe, ((exe in own) ? own[exe] : ""), $10, $7, $8, (($9>0 && sf=="yes") ? strftime("%Y-%m-%d %H:%M", $9) : ""), $5, $12, $11, c, "this audit"; next }
             if ($10=="yes" && exe !~ /memfd:/) fl=fl "deleted executable;"
             if (exe ~ /^\/(tmp|var\/tmp|dev\/shm|run\/user|home)\// || exe ~ /^\/root\//) fl=fl "runs from a user-writable folder;"
             if (exe ~ /^memfd:|^\/memfd:/) fl=fl "runs from memory (memfd);"
@@ -129,7 +133,7 @@ collect_processes_view() {
             o=(exe in own) ? own[exe] : ""
             st=($9>0 && sf=="yes") ? strftime("%Y-%m-%d %H:%M", $9) : ""
             print $1, ($4 in un ? un[$4] : $4), $4, $2, exe, o, $10, $7, $8, st, $5, $12, $11, c, fl
-        }' "$W/proc_owner.tsv" "$W/proc_users.tsv" "$W/procs.tsv" | sort -t "$TAB" -k1,1n > "$W/proc_view.tsv"
+        }' "$W/proc_owner.tsv" "$W/proc_users.tsv" "$W/procs.tsv" "$W/procs.tsv" | sort -t "$TAB" -k1,1n > "$W/proc_view.tsv"
     awk -F '\t' '{ n[$2]++; m[$2]+=$9 } END { for (u in n) printf "%s\t%d\t%d\n", u, n[u], m[u]/1024 }' "$W/proc_view.tsv" | sort -t "$TAB" -k2,2nr > "$W/proc_byuser.tsv"
     [ "$IS_ROOT" = 1 ] || err "Processes" "Executable paths of other users' processes are hidden without root."
 }
@@ -353,7 +357,7 @@ EOF
         if [ -z "$_mx$_lc" ] && [ -n "$_sh" ]; then
             _f3=$(printf '%s' "$_sh" | cut -d: -f3); _f4=$(printf '%s' "$_sh" | cut -d: -f4); _f5=$(printf '%s' "$_sh" | cut -d: -f5)
             _f6=$(printf '%s' "$_sh" | cut -d: -f6); _f7=$(printf '%s' "$_sh" | cut -d: -f7); _f8=$(printf '%s' "$_sh" | cut -d: -f8)
-            _d() { [ -n "$1" ] && date -d "@$(( $1 * 86400 ))" '+%Y-%m-%d' 2>/dev/null; }
+            _d() { [ -n "$1" ] && date -u -d "@$(( $1 * 86400 ))" '+%Y-%m-%d' 2>/dev/null; }
             _lc=$( [ "$_f3" = 0 ] && echo "password must be changed" || _d "$_f3"); _mn=$_f4; _mx=$_f5; _wn=$_f6
             _pe=$( [ -n "$_f3" ] && [ -n "$_f5" ] && [ "$_f5" -lt 99999 ] 2>/dev/null && _d $(( _f3 + _f5 )) || echo never)
             _pi=$( [ -n "$_f7" ] && [ -n "$_f3" ] && [ -n "$_f5" ] && [ "$_f5" -lt 99999 ] 2>/dev/null && _d $(( _f3 + _f5 + _f7 )) || echo never)
@@ -457,7 +461,7 @@ collect_apps() {
         case "$_tk" in *on*) _issue tokens Low "nginx: server_tokens $_tk (version disclosed in headers and error pages)" ;; esac
         printf '%s' "$_pr" | grep -qE '(^|[ |])(SSLv3|TLSv1|TLSv1\.1)( |$)' && _issue tls Medium "nginx: ssl_protocols $_pr"
         [ "$_ai" -gt 0 ] && _issue listing Low "nginx: autoindex on ($_ai location(s))"
-        grep -oE 'ssl_certificate[[:space:]]+[^;]+' "$W/nginx.cfg" | awk '{ print "nginx\t" $2 }' >> "$W/certpaths.txt"
+        grep -oE 'ssl_certificate[[:space:]]+[^;]+' "$W/nginx.cfg" | awk '{ gsub(/["\047]/,"",$2); print "nginx\t" $2 }' >> "$W/certpaths.txt"
     fi
     _ap=""; for _b in apache2 httpd; do have "$_b" && { _ap=$_b; break; }; [ -x "/usr/sbin/$_b" ] && { _ap=/usr/sbin/$_b; break; }; done
     if [ -n "$_ap" ] || [ -d /etc/apache2 ] || [ -d /etc/httpd ]; then
@@ -476,7 +480,7 @@ collect_apps() {
         case "${_tr:-On}" in [Oo]ff|extended) ;; *) _issue tokens Low "Apache: TraceEnable ${_tr:-On (default)} (HTTP TRACE allowed)" ;; esac
         printf '%s' "$_pr" | grep -qiE '(^|[ |+])(SSLv3|TLSv1|TLSv1\.1)( |$)' && _issue tls Medium "Apache: SSLProtocol $_pr"
         [ "$_ix" -gt 0 ] && [ "$_aimod" = yes ] && _issue listing Low "Apache: Options Indexes in $_ix block(s) with mod_autoindex enabled (directory listing)"
-        grep -iE '^[[:space:]]*SSLCertificateFile' "$W/apache.cfg" | awk '{ print "Apache httpd\t" $2 }' >> "$W/certpaths.txt"
+        grep -iE '^[[:space:]]*SSLCertificateFile' "$W/apache.cfg" | awk '{ gsub(/["\047]/,"",$2); print "Apache httpd\t" $2 }' >> "$W/certpaths.txt"
     fi
     for _ws in lighttpd caddy haproxy traefik; do
         { have "$_ws" || proc_running "$_ws"; } || continue
@@ -498,9 +502,9 @@ collect_apps() {
         _auth="pg_hba: $(cfg_cat $_hba | awk '$1 ~ /^(local|host|hostssl|hostnossl)$/ { m[$NF]++ } END { for (k in m) printf "%s %d; ", k, m[k] }')password_encryption ${_pe:-scram-sha-256 (default)}; ssl ${_ssl:-off}"
         [ -z "$_hba" ] && [ "$IS_ROOT" != 1 ] && _auth="pg_hba.conf not readable (run as root)"
         dbrow PostgreSQL "${_v:-$_pgd}" "$(proc_running 'postgres|postmaster' && echo running || echo installed)" "$(_webports 'postgres|postmaster')" "listen_addresses ${_la:-localhost (default)}" "$_auth"
-        _tr=$(cfg_cat $_hba | awk '$1 ~ /^host/ && $NF=="trust" { print $1 " " $2 " " $3 " " $4 }' | head -3 | awk '{ o=o (o?"; ":"") $0 } END { print o }')
+        _tr=$(cfg_cat $_hba | awk '$1 ~ /^host/ && $NF=="trust" && $4 !~ /^(127\.|::1|localhost|samehost)/ { print $1 " " $2 " " $3 " " $4 }' | head -3 | awk '{ o=o (o?"; ":"") $0 } END { print o }')
         [ -n "$_tr" ] && _issue db High "PostgreSQL: network connections accepted without password (trust): $_tr"
-        _lt=$(cfg_cat $_hba | awk '$1=="local" && $NF=="trust" { print $1 " " $2 " " $3 }' | head -3 | tr '\n' ';')
+        _lt=$(cfg_cat $_hba | awk '($1=="local" || ($1 ~ /^host/ && $4 ~ /^(127\.|::1|localhost|samehost)/)) && $NF=="trust" { print $1 " " $2 " " $3 }' | head -3 | tr '\n' ';')
         [ -n "$_lt" ] && _issue db Medium "PostgreSQL: local connections without password (trust): $_lt"
         _cp=$(cfg_cat $_hba | awk '$1 ~ /^(host|local)/ && $NF=="password" { print $1 " " $2 " " $3 " " $4 }' | head -3 | tr '\n' ';')
         [ -n "$_cp" ] && _issue db Medium "PostgreSQL: clear-text password authentication: $_cp"
@@ -585,34 +589,39 @@ collect_apps() {
 # ====================================================================================== software end of life
 # Upstream end of life of runtimes and servers (built-in table, December 2026). Distribution packages
 # can keep receiving security backports after the upstream date: the finding says so.
-sw_eol_date() {  # component major.minor -> YYYY-MM-DD
+sw_eol_date() {  # component major.minor -> YYYY-MM-DD, or "supported" while no end date is announced
     case "$1:$2" in
-        PHP:5.*) echo 2018-12-31 ;; PHP:7.0) echo 2019-01-10 ;; PHP:7.1) echo 2019-12-01 ;; PHP:7.2) echo 2020-11-30 ;; PHP:7.3) echo 2021-12-06 ;; PHP:7.4) echo 2022-11-28 ;;
+        PHP:4.*) echo 2008-08-07 ;; PHP:5.0) echo 2005-09-05 ;; PHP:5.1) echo 2006-08-24 ;; PHP:5.2) echo 2011-01-06 ;; PHP:5.3) echo 2014-08-14 ;; PHP:5.4) echo 2015-09-14 ;; PHP:5.5) echo 2016-07-21 ;; PHP:5.6) echo 2018-12-31 ;;
+        PHP:7.0) echo 2019-01-10 ;; PHP:7.1) echo 2019-12-01 ;; PHP:7.2) echo 2020-11-30 ;; PHP:7.3) echo 2021-12-06 ;; PHP:7.4) echo 2022-11-28 ;;
         PHP:8.0) echo 2023-11-26 ;; PHP:8.1) echo 2025-12-31 ;; PHP:8.2) echo 2026-12-31 ;; PHP:8.3) echo 2027-12-31 ;; PHP:8.4) echo 2028-12-31 ;; PHP:8.5) echo 2029-12-31 ;; PHP:8.6) echo 2030-12-31 ;;
-        Python:2.*) echo 2020-01-01 ;; Python:3.5) echo 2020-09-13 ;; Python:3.6) echo 2021-12-23 ;; Python:3.7) echo 2023-06-27 ;; Python:3.8) echo 2024-10-07 ;; Python:3.9) echo 2025-10-31 ;;
-        Python:3.10) echo 2026-10-31 ;; Python:3.11) echo 2027-10-31 ;; Python:3.12) echo 2028-10-31 ;; Python:3.13) echo 2029-10-31 ;; Python:3.14) echo 2030-10-31 ;; Python:3.15) echo 2031-10-31 ;;
-        Node.js:10) echo 2021-04-30 ;; Node.js:12) echo 2022-04-30 ;; Node.js:14) echo 2023-04-30 ;; Node.js:16) echo 2023-09-11 ;; Node.js:18) echo 2025-04-30 ;;
-        Node.js:20) echo 2026-04-30 ;; Node.js:22) echo 2027-04-30 ;; Node.js:24) echo 2028-04-30 ;; Node.js:25) echo 2026-06-01 ;; Node.js:26) echo 2029-04-30 ;; Node.js:1[13579]|Node.js:2[13]) echo 2025-06-01 ;;
-        PostgreSQL:9.*) echo 2021-11-11 ;; PostgreSQL:10) echo 2022-11-10 ;; PostgreSQL:11) echo 2023-11-09 ;; PostgreSQL:12) echo 2024-11-21 ;; PostgreSQL:13) echo 2025-11-13 ;;
+        Python:2.6) echo 2013-10-29 ;; Python:2.7) echo 2020-01-01 ;; Python:2.*) echo 2011-05-26 ;; Python:3.0) echo 2009-06-27 ;; Python:3.1) echo 2012-04-09 ;; Python:3.2) echo 2016-02-20 ;; Python:3.3) echo 2017-09-29 ;; Python:3.4) echo 2019-03-18 ;; Python:3.5) echo 2020-09-30 ;; Python:3.6) echo 2021-12-23 ;; Python:3.7) echo 2023-06-27 ;; Python:3.8) echo 2024-10-07 ;; Python:3.9) echo 2025-10-31 ;;
+        Python:3.10) echo 2026-10-01 ;; Python:3.11) echo 2027-10-31 ;; Python:3.12) echo 2028-10-31 ;; Python:3.13) echo 2029-10-31 ;; Python:3.14) echo 2030-10-31 ;; Python:3.15) echo 2031-10-31 ;;
+        Node.js:0.*) echo 2016-12-31 ;; Node.js:4) echo 2018-04-30 ;; Node.js:5) echo 2016-06-30 ;; Node.js:6) echo 2019-04-30 ;; Node.js:7) echo 2017-06-30 ;; Node.js:8) echo 2019-12-31 ;; Node.js:9) echo 2018-06-30 ;;
+        Node.js:10) echo 2021-04-30 ;; Node.js:11) echo 2019-06-01 ;; Node.js:13) echo 2020-06-01 ;; Node.js:15) echo 2021-06-01 ;; Node.js:17) echo 2022-06-01 ;; Node.js:19) echo 2023-06-01 ;; Node.js:21) echo 2024-06-01 ;; Node.js:23) echo 2025-06-01 ;;
+        Node.js:12) echo 2022-04-30 ;; Node.js:14) echo 2023-04-30 ;; Node.js:16) echo 2023-09-11 ;; Node.js:18) echo 2025-04-30 ;;
+        Node.js:20) echo 2026-04-30 ;; Node.js:22) echo 2027-04-30 ;; Node.js:24) echo 2028-04-30 ;; Node.js:25) echo 2026-06-01 ;; Node.js:26) echo 2029-04-30 ;; Node.js:27) echo 2030-04-30 ;;
+        PostgreSQL:8.0) echo 2010-10-01 ;; PostgreSQL:8.1) echo 2010-11-08 ;; PostgreSQL:8.2) echo 2011-12-05 ;; PostgreSQL:8.3) echo 2013-02-07 ;; PostgreSQL:8.4) echo 2014-07-24 ;; PostgreSQL:9.0) echo 2015-10-08 ;; PostgreSQL:9.1) echo 2016-10-27 ;; PostgreSQL:9.2) echo 2017-11-09 ;; PostgreSQL:9.3) echo 2018-11-08 ;; PostgreSQL:9.4) echo 2020-02-13 ;; PostgreSQL:9.5) echo 2021-02-11 ;; PostgreSQL:9.6) echo 2021-11-11 ;;
+        PostgreSQL:10) echo 2022-11-10 ;; PostgreSQL:11) echo 2023-11-09 ;; PostgreSQL:12) echo 2024-11-21 ;; PostgreSQL:13) echo 2025-11-13 ;;
         PostgreSQL:14) echo 2026-11-12 ;; PostgreSQL:15) echo 2027-11-11 ;; PostgreSQL:16) echo 2028-11-09 ;; PostgreSQL:17) echo 2029-11-08 ;; PostgreSQL:18) echo 2030-11-14 ;; PostgreSQL:19) echo 2031-11-19 ;;
-        MySQL:5.5) echo 2018-12-31 ;; MySQL:5.6) echo 2021-02-01 ;; MySQL:5.7) echo 2023-10-31 ;; MySQL:8.0) echo 2026-04-30 ;; MySQL:8.4) echo 2032-04-30 ;; MySQL:8.1) echo 2023-10-25 ;; MySQL:8.2) echo 2024-01-16 ;; MySQL:8.3) echo 2024-04-30 ;;
-        MySQL:9.0) echo 2024-10-15 ;; MySQL:9.1) echo 2025-01-21 ;; MySQL:9.2) echo 2025-04-15 ;; MySQL:9.3) echo 2025-07-22 ;; MySQL:9.4) echo 2025-10-21 ;; MySQL:9.5) echo 2026-01-20 ;; MySQL:9.6) echo 2026-04-21 ;; MySQL:9.7) echo 2034-04-30 ;;
+        MySQL:5.0) echo 2011-12-31 ;; MySQL:5.1) echo 2013-12-31 ;; MySQL:5.5) echo 2018-12-31 ;; MySQL:5.6) echo 2021-02-28 ;; MySQL:5.7) echo 2023-10-31 ;; MySQL:8.0) echo 2026-04-30 ;; MySQL:8.4) echo 2032-04-30 ;; MySQL:8.1) echo 2023-10-25 ;; MySQL:8.2) echo 2024-01-16 ;; MySQL:8.3) echo 2024-04-30 ;;
+        MySQL:9.0) echo 2024-10-15 ;; MySQL:9.1) echo 2025-01-21 ;; MySQL:9.2) echo 2025-04-15 ;; MySQL:9.3) echo 2025-07-22 ;; MySQL:9.4) echo 2025-10-21 ;; MySQL:9.5) echo 2026-01-20 ;; MySQL:9.6) echo 2026-04-21 ;; MySQL:9.7) echo 2034-04-30 ;; MySQL:26.7) echo 2026-10-20 ;; MySQL:26.10) echo supported ;;
         MariaDB:10.3) echo 2023-05-25 ;; MariaDB:10.4) echo 2024-06-18 ;; MariaDB:10.5) echo 2025-06-24 ;; MariaDB:10.6) echo 2026-07-06 ;; MariaDB:10.11) echo 2028-02-16 ;; MariaDB:11.4) echo 2029-05-29 ;;
         MariaDB:10.7) echo 2023-02-09 ;; MariaDB:10.8) echo 2023-05-20 ;; MariaDB:10.9) echo 2023-08-22 ;; MariaDB:10.10) echo 2023-11-17 ;; MariaDB:11.0) echo 2024-06-06 ;; MariaDB:11.1) echo 2024-08-21 ;;
         MariaDB:11.2) echo 2024-11-21 ;; MariaDB:11.3) echo 2024-05-29 ;; MariaDB:11.5) echo 2024-11-21 ;; MariaDB:11.6) echo 2025-02-13 ;; MariaDB:11.7) echo 2025-05-12 ;; MariaDB:11.8) echo 2028-06-04 ;;
-        MariaDB:12.0) echo 2025-11-18 ;; MariaDB:12.1) echo 2026-02-13 ;; MariaDB:12.2) echo 2026-05-28 ;; MariaDB:12.3) echo 2029-06-12 ;;
-        MariaDB:10.[0-2]|MariaDB:5.*) echo 2022-05-20 ;;
+        MariaDB:12.0) echo 2025-11-18 ;; MariaDB:12.1) echo 2026-02-13 ;; MariaDB:12.2) echo 2026-05-28 ;; MariaDB:12.3) echo 2029-06-12 ;; MariaDB:13.0) echo 2026-12-31 ;; MariaDB:13.1) echo 2027-03-31 ;; MariaDB:13.2) echo 2027-06-30 ;;
+        MariaDB:5.1) echo 2015-02-01 ;; MariaDB:5.2) echo 2015-11-10 ;; MariaDB:5.3) echo 2017-03-01 ;; MariaDB:5.5) echo 2020-04-11 ;; MariaDB:10.0) echo 2019-03-31 ;; MariaDB:10.1) echo 2020-10-17 ;; MariaDB:10.2) echo 2022-05-23 ;;
         "Apache Tomcat:7."*) echo 2021-03-31 ;; "Apache Tomcat:8.0") echo 2018-06-30 ;; "Apache Tomcat:8.5") echo 2024-03-31 ;; "Apache Tomcat:10.0") echo 2022-10-31 ;; "Apache Tomcat:9.0") echo 2027-03-31 ;;
-        "Apache httpd:2.2"|"Apache httpd:2.0") echo 2018-01-01 ;;
+        "Apache Tomcat:5."*) echo 2012-09-30 ;; "Apache Tomcat:6."*) echo 2016-12-31 ;; "Apache Tomcat:10.1"|"Apache Tomcat:11.0") echo supported ;;
+        "Apache httpd:2.0") echo 2013-07-10 ;; "Apache httpd:2.2") echo 2018-01-01 ;; "Apache httpd:2.4") echo supported ;;
     esac
 }
 collect_sw_eol() {
     : > "$W/sweol.tsv"
     _add() {  # component version source
-        _mm=$(printf '%s' "$2" | awk -F. '{ if ($1 ~ /^(1[0-9]|[2-9][0-9])$/ && ("'"$1"'" == "Node.js" || "'"$1"'" == "PostgreSQL")) print $1; else print $1 "." $2 }')
-        _d=$(sw_eol_date "$1" "$_mm"); [ -n "$_d" ] || _d=""
-        _st="Supported"; _left=""
-        if [ -n "$_d" ]; then _e=$(epoch_of "$_d"); _left=$(( (${_e:-0} - NOW_EPOCH) / 86400 )); [ "$_left" -lt 0 ] && _st="End of life"; [ "$_left" -ge 0 ] && [ "$_left" -lt 180 ] && _st="End of life within 6 months"
+        _mm=$(printf '%s' "$2" | awk -F. '{ if (("'"$1"'" == "Node.js" && $1 > 0) || ("'"$1"'" == "PostgreSQL" && $1 >= 10)) print $1; else print $1 "." $2 }')
+        _d=$(sw_eol_date "$1" "$_mm"); _st="Supported"; _left=""
+        if [ "$_d" = supported ]; then _d="not announced"
+        elif [ -n "$_d" ]; then _e=$(epoch_of "$_d"); _left=$(( (${_e:-0} - NOW_EPOCH) / 86400 )); [ "$_left" -lt 0 ] && _st="End of life"; [ "$_left" -ge 0 ] && [ "$_left" -lt 180 ] && _st="End of life within 6 months"
         else _st="Not in the table"; fi
         rec "$W/sweol.tsv" "$1" "$2" "$_mm" "${_d:-}" "$_st" "$3"
     }
