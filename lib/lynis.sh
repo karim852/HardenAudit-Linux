@@ -17,6 +17,39 @@ lynis_group_title() {
     esac
 }
 
+# apt_security_source [APT_DIR]: first active apt source with security updates, in .list or .sources
+# (deb822) format, mirror+file lists included. Lynis (PKGS-7388) misses the last two.
+apt_security_source() {
+    _ad=${1:-/etc/apt}
+    for _f in "$_ad/sources.list" "$_ad"/sources.list.d/*.list "$_ad"/sources.list.d/*.sources; do
+        [ -r "$_f" ] || continue
+        _hit=$(awk -v fmt="${_f##*.}" '
+            function secure(uris, suites,    n, i, a, p, l, ok) {
+                n=split(suites, a, " "); for (i=1; i<=n; i++) if (a[i] ~ /^[a-z]+-security$/ || a[i] ~ /^[a-z]+\/updates\/?$/) return 1
+                n=split(uris, a, " ")
+                for (i=1; i<=n; i++) {
+                    if (a[i] ~ repo) return 1
+                    if (a[i] !~ /^mirror\+file:/) continue
+                    p=a[i]; sub(/^mirror\+file:(\/\/)?/, "", p); ok=0
+                    while ((getline l < p) > 0) if (l !~ /^[ \t]*#/ && l ~ repo) ok=1
+                    close(p); if (ok) return 1
+                }
+                return 0
+            }
+            function flush() { if (f["types"] ~ /(^| )deb( |$)/ && tolower(f["enabled"]) !~ /no|false|0/ && secure(f["uris"], f["suites"])) hit=1
+                               f["types"]=f["uris"]=f["suites"]=f["enabled"]=k="" }
+            BEGIN { repo="security\\.debian\\.org|security\\.ubuntu\\.com|/debian-security" }
+            /^[ \t]*#/ { next }
+            fmt=="list" { if ($1 != "deb") next; sub(/^[ \t]*deb[ \t]+/, ""); sub(/^\[[^]]*\][ \t]*/, ""); if (secure($1, $2)) hit=1; next }
+            /^[ \t]*$/ { flush(); next }
+            /^[^ \t:]+:/ { k=tolower($0); sub(/:.*/, "", k); sub(/^[^:]*:/, "") }
+            { gsub(/[ \t]+/, " "); sub(/^ /, ""); sub(/ $/, ""); f[k]=f[k] (f[k] ? " " : "") $0 }
+            END { flush(); if (hit) print "yes" }' "$_f")
+        [ "$_hit" = yes ] && { echo "$_f"; return 0; }
+    done
+    return 0
+}
+
 run_lynis() {
     LYNIS_OK=no; LYNIS_VERSION=""; LYNIS_INDEX=""; LYNIS_EXEC=0; LYNIS_SKIP=0
     : > "$W/hk.tsv"; : > "$W/lynis_vuln.tsv"; : > "$W/lynis_exc.tsv"
@@ -68,7 +101,13 @@ run_lynis() {
     sed -n 's/^exception_event\[\]=//p' "$_rep" | awk -F '|' '{ print $1 "\t" $2 }' > "$W/lynis_exc.tsv"
     # one row per executed test: warning -> High, suggestion -> Medium (weight H) / Low, else Passed
     grep -E '^(warning|suggestion)\[\]=' "$_rep" | sed 's/\[\]=/	/' > "$W/lynis_ws.tsv"
-    awk -F '\t' '
+    # PKGS-7388 false alarm: the security repository exists in a format Lynis does not read
+    _sec=""
+    if grep -q '^warning	PKGS-7388|' "$W/lynis_ws.tsv"; then
+        _sec=$(apt_security_source)
+        if [ -n "$_sec" ]; then grep -v '^warning	PKGS-7388|' "$W/lynis_ws.tsv" > "$W/lynis_ws2.tsv"; mv "$W/lynis_ws2.tsv" "$W/lynis_ws.tsv"; fi
+    fi
+    awk -F '\t' -v sec="$_sec" '
         FILENAME==ARGV[1] { grp[$1]=$2; wt[$1]=$3; desc[$1]=$4; next }
         FILENAME==ARGV[2] { split($2, p, "|"); id=p[1]; sub(/:.*/,"",id); txt=p[2]; det=(p[3]!="" && p[3]!="-") ? " (" p[3] ")" : ""; sol=(p[4]!="" && p[4]!="-") ? " - " p[4] : ""
                             if ($1=="warning") w[id]=w[id] (w[id]?"; ":"") txt det; else s[id]=s[id] (s[id]?"; ":"") txt det sol; next }
@@ -76,7 +115,7 @@ run_lynis() {
           g=(id in grp) ? grp[id] : "Other"; d=(id in desc) ? desc[id] : id
           if (id in w) { sev="High"; tr="Failed"; res="Warning: " w[id] (s[id] ? "; suggestion: " s[id] : ""); recm=(s[id] ? s[id] : "Resolve the warning") }
           else if (id in s) { sev=(wt[id]=="H") ? "Medium" : "Low"; tr="Failed"; res="Suggestion raised"; recm=s[id] }
-          else { sev=(wt[id]=="H") ? "High" : (wt[id]=="M") ? "Medium" : "Low"; tr="Passed"; res="No warning or suggestion"; recm="" }
+          else { sev=(wt[id]=="H") ? "High" : (wt[id]=="M") ? "Medium" : "Low"; tr="Passed"; res=(id=="PKGS-7388" && sec!="") ? "Security repository found in " sec " (format not read by Lynis)" : "No warning or suggestion"; recm="" }
           print id "\t" g "\t" d "\t" sev "\t" res "\t" recm "\t" tr "\t" (tr=="Passed" ? "Passed" : sev) "\t" (wt[id]=="" ? "-" : wt[id]) }' \
         "$W/lynis_cat.tsv" "$W/lynis_ws.tsv" "$W/lynis_exec.txt" > "$W/hk.tsv"
     # warnings / suggestions of tests not in the executed list (plugins, sub-tests) are kept too
