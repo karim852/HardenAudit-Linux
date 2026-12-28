@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.2
+
+Fixed
+- The audit could run forever on a step that ends at once, often "Shares".
+- PKGS-7388: false "no security repository" warning with `.sources` files and `mirror+file` lists.
+- End-of-life dates checked one by one: Oracle Linux, SLES 11 to 15, Fedora up to 37, openSUSE 15.4, EuroLinux, Ubuntu 22.04, PHP 5, Python 3.5 and 3.10, Node.js, PostgreSQL 9, MariaDB, MySQL 5.6, Apache 2.0.
+- sudo: `ALL, !command` rules, included files, file names with spaces and user IDs were missed.
+- Last account of `/etc/passwd` missed when the file has no final newline.
+- NFS: exports without a client, on several lines or open to `::/0` were missed. Samba: defaults of `[global]`.
+- A program could hide by using the name of this script.
+- Disks mounted on a folder with a space, PATH folders with spaces, systemd drop-in files.
+- `-p`: second UID 0 account and LDAP domain names are replaced too.
+- Full disk: clear error instead of a broken report. Working folder removed when the output is cut.
+- Report: readable severity badges in the light theme, no spreadsheet formula in the CSV files.
+
+Added
+- End-of-life dates: older Ubuntu, Alpine, openSUSE and Fedora releases, Linux Mint 27, LMDE, Raspbian, Amazon Linux 1, Scientific Linux, Node.js 27, MariaDB 13, MySQL 26.
+- 54 new unit tests.
+
+Thanks to Needa for the first two reports.
+
 ## 1.1.1
 
 Fixes of wrong results. Run the audit again on hosts audited with 1.1.0: some findings change.
