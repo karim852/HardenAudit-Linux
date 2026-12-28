@@ -429,7 +429,7 @@ sed -n '/^build_mapping() {/,/^}/p' "$HERE/lib/report.sh" | sed "s#/etc/passwd#$
 . "$W/bm.sh"; build_mapping_t; MAPF="$W/map.tsv"
 eq "-p: second UID 0 account and LDAP name replaced" '"USER-01 cn=x,dc=domain,dc=example root"' "$(jstr "hidden cn=x,dc=corp,dc=lan root")"; MAPF=""
 # a program that only borrows the name of this script is judged; the real parent and children are not
-setup; printf '%s\tsh\t/bin/dash\t0\t\tsh hardenaudit-linux.sh\t50\t1\t0\tno\tS\tno\tno\n50\tsudo\t/usr/bin/sudo\t0\t\tsudo sh hardenaudit-linux.sh\t1\t1\t0\tno\tS\tno\tno\n60\tx\t/tmp/x\t0\t\t/tmp/x hardenaudit-linux.sh\t1\t1\t0\tno\tS\tno\tno\n61\tawk\t/tmp/awk\t0\t\tawk\t%s\t1\t0\tno\tS\tno\tno\n' "$$" "$$" > "$W/procs.tsv"
+setup; printf '%s\tsh\t/bin/dash\t0\t\tsh hardenaudit-linux.sh\t50\t1\t0\tno\tS\tno\tno\n50\tsudo\t/usr/bin/sudo\t0\t\tsudo sh hardenaudit-linux.sh\t2\t1\t0\tno\tS\tno\tno\n60\tx\t/tmp/x\t0\t\t/tmp/x hardenaudit-linux.sh\t2\t1\t0\tno\tS\tno\tno\n61\tawk\t/tmp/awk\t0\t\tawk\t%s\t1\t0\tno\tS\tno\tno\n' "$$" "$$" > "$W/procs.tsv"
 collect_processes_view 2>/dev/null; eq "only this audit is left out" "50 this audit|60 runs from a user-writable folder;|61 this audit|" "$(awk -F '\t' -v me="$$" '$1 != me { printf "%s %s|", $1, $15 }' "$W/proc_view.tsv")"
 printf 'a\377b caf\303\251 \360\237\220\247 \303\n' > "$W/u.tsv"; MAPF=""
 eq "invalid UTF-8 replaced, valid kept" "$(printf '[{"T":"a\357\277\275b caf\303\251 \360\237\220\247 \357\277\275"}]')" "$(tsvjson "$W/u.tsv" T:s)"

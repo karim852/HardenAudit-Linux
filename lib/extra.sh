@@ -113,7 +113,7 @@ collect_processes_view() {
         FILENAME==ARGV[1] { own[$1]=$2; next }
         FILENAME==ARGV[2] { un[$1]=$2; next }
         FILENAME==ARGV[3] && !both { if (FNR==1 && pass++) both=1; else { pp[$1]=$7; cm[$1]=$6; next } }
-        both==1 { both=2; for (p=me; p in pp && p>1 && n++<50; p=pp[p]) if (p==me || cm[p] ~ /hardenaudit-linux\.sh/) mine[p]=1 }
+        both==1 { both=2; for (p=me; p in pp && n++<50; p=pp[p]) if (p==me || cm[p] ~ /hardenaudit-linux\.sh/) mine[p]=1 }
         function audit(p,   i) { for (i=0; i<50; i++) { if (p in mine) return 1; if (!(p in pp)) return 0; p=pp[p] } return 0 }
         $13=="yes" { next }
         {
