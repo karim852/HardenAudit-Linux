@@ -17,6 +17,7 @@ SECRET="HaSeed-$$-S3cret"; echo "$SECRET" > "$OUT/secret.txt"
 [ -e /etc/shadow ] && { echo 'aliceseed:!:20000:0:99999:7:::'; echo 'apps:!:20000:0:99999:7:::'; } >> /etc/shadow
 mkdir -p /home/aliceseed /home/apps; chown 50002:62002 /home/aliceseed; chown 50003:62003 /home/apps; chmod 700 /home/aliceseed /home/apps
 [ -e /etc/sudoers ] || { echo 'root ALL=(ALL:ALL) ALL' > /etc/sudoers; chmod 440 /etc/sudoers; }
+grep -q 'includedir /etc/sudoers.d' /etc/sudoers || echo '@includedir /etc/sudoers.d' >> /etc/sudoers
 mkdir -p /etc/sudoers.d; echo '%devopsseed ALL=(ALL:ALL) ALL' > /etc/sudoers.d/haseed; chmod 440 /etc/sudoers.d/haseed
 cp /bin/true /usr/local/bin/ha_sgid_seed 2>/dev/null || cp /bin/busybox /usr/local/bin/ha_sgid_seed; chmod 2755 /usr/local/bin/ha_sgid_seed
 # a container image layer: its SUID programs are not those of the host

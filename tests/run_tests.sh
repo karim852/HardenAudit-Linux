@@ -286,14 +286,23 @@ gina		ALL = (ALL)	ALL
 %corp\ admins ALL=(ALL) ALL
 frank ALL=(ALL) \
     ALL
+%denylist ALL=(ALL) ALL, !/usr/bin/passwd root
+%tagged ALL=(ALL) /bin/ls, NOPASSWD: ALL
+Cmnd_Alias WEB = /bin/systemctl restart nginx, \
+    /bin/systemctl reload nginx
+#3000 ALL=(ALL) ALL
+# 3001 ALL=(ALL) ALL is only a comment
+@includedir @INC@
 X
+mkdir -p "$W/inc"; echo '%spaced ALL=(ALL) ALL' > "$W/inc/with space"; echo '%dotted ALL=(ALL) ALL' > "$W/inc/a.bak"; printf '@include sub\n' > "$W/inc/more"; printf '%%nested ALL=(ALL) ALL' > "$W/inc/sub"
+sed "s#@INC@#$W/inc#" "$W/sudoers.in" > "$W/sudoers.in2"; mv "$W/sudoers.in2" "$W/sudoers.in"
 printf 'root:x:0:\nsudo:x:27:\ndevops:x:2500:\ngid2600:x:2600:\n' > "$W/group"
-awk '/^    if \[ -r \/etc\/sudoers \]; then/ { on=1 } on { print } on && /^    sudo_admins/ { exit } on && /^    cfg_cat \$_sudo_files/ { exit }' "$HERE/lib/collect.sh" | sed -e "s#/etc/sudoers.d#$W/none#g; s#/etc/sudoers#$W/sudoers.in#g; s#^    sudo_admins.*#    sudo_admins \"$W/group\"#" > "$W/su.sh"
+sed -n '/^    : > "$W\/sudoers.lst"/,/^    sudo_admins/p' "$HERE/lib/collect.sh" | sed -e "s#/etc/sudoers#$W/sudoers.in#g; s#^    sudo_admins.*#    sudo_admins \"$W/group\"#" > "$W/su.sh"
 # shellcheck disable=SC1091
 . "$W/su.sh"; command -v sudo_admins >/dev/null 2>&1 && sudo_admins "$W/group"
 _a=$(sort "$W/sudo_admins.tsv" 2>/dev/null | tr '\t\n' ': ')
-for _c in "group:sudo" "group:devops" "group:dba" "group:gid2600" "group:domain admins" "group:corp admins" "group:tabs" "user:gina" "user:root" "user:alice" "user:bob" "user:carol" "user:dave" "user:frank"; do has "administrator: $_c" "$_a" "$_c"; done
-for _c in erin limited ADMINS; do hasnt "not an administrator: $_c" "$_a" "$_c"; done
+for _c in "group:sudo" "group:devops" "group:dba" "group:gid2600" "group:domain admins" "group:corp admins" "group:tabs" "user:gina" "user:root" "user:alice" "user:bob" "user:carol" "user:dave" "user:frank" "user:#3000" "group:denylist" "group:tagged" "group:spaced" "group:nested"; do has "administrator: $_c" "$_a" "$_c"; done
+for _c in erin limited ADMINS dotted systemctl 3001; do hasnt "not an administrator: $_c" "$_a" "$_c"; done
 eq "NOPASSWD rule written with tabs" "yes yes" "$(awk -F '\t' '$2=="%tabs" { print $4 " " $5 }' "$W/sudoers.tsv")"
 eq "NOPASSWD rule read" "yes" "$(awk -F '\t' '$2=="%devops" { print $4 }' "$W/sudoers.tsv")"
 
@@ -330,11 +339,11 @@ eq "dnf: security update pending" "yes/1/1" "$(dnfcase "RHSA-1 Important/Sec. op
 
 # ------------------------------------------------------------------ end-of-life tables
 eol() { OS_ID=$1; OS_VER=$2; OS_NAME=${3:-x}; eol_info; }
-for _c in "ubuntu 26.04 2031-05-29" "ubuntu 26.10 2027-07-15" "centos 10 2030-05-31" "sles 15.7 2031-07-31" "sles 16.0 2027-11-30" "alpine 3.24.4 2028-06-01" "alpine 3.25.1 2028-11-01" "fedora 43 2026-12-02" "fedora 45 2027-12-08" "debian 13 2030-06-30" "rhel 9.6 2032-05-31"; do
+for _c in "ubuntu 26.04 2031-05-29" "ubuntu 26.10 2027-07-15" "centos 10 2030-05-31" "sles 15.7 2031-07-31" "sles 16.0 2027-11-30" "alpine 3.24.4 2028-06-01" "alpine 3.25.1 2028-11-01" "fedora 37 2023-12-05" "ol 7 2024-12-31" "ol 9 2032-06-30" "sles 12.3 2019-06-30" "sles 12 2016-06-30" "sles 15.1 2021-01-31" "opensuse-leap 15.4 2023-12-07" "ubuntu 22.10 2023-07-20" "raspbian 12 2028-06-30" "alpine 3.9.6 2020-11-01" "linuxmint 27 2031-04-30" "amzn 2018.03 2023-12-31" "eurolinux 9 2024-11-03" "fedora 43 2026-12-02" "fedora 45 2027-12-08" "debian 13 2030-06-30" "rhel 9.6 2032-05-31"; do
     # shellcheck disable=SC2086
     set -- $_c; has "end of life $1 $2" "$(eol "$1" "$2")" "$3;"
 done
-for _c in "PHP:8.5=2029-12-31" "PHP:8.6=2030-12-31" "Python:3.14=2030-10-31" "Node.js:25=2026-06-01" "Node.js:26=2029-04-30" "PostgreSQL:18=2030-11-14" "MySQL:9.1=2025-01-21" "MySQL:9.7=2034-04-30" "MariaDB:10.9=2023-08-22" "MariaDB:10.10=2023-11-17" "MariaDB:10.11=2028-02-16" "MariaDB:11.8=2028-06-04" "MariaDB:12.3=2029-06-12" "PHP:7.4=2022-11-28"; do
+for _c in "PHP:8.5=2029-12-31" "PHP:8.6=2030-12-31" "Python:3.14=2030-10-31" "Node.js:25=2026-06-01" "Node.js:26=2029-04-30" "PostgreSQL:18=2030-11-14" "MySQL:9.1=2025-01-21" "MySQL:9.7=2034-04-30" "MariaDB:10.9=2023-08-22" "MariaDB:10.10=2023-11-17" "MariaDB:10.11=2028-02-16" "MariaDB:11.8=2028-06-04" "MariaDB:12.3=2029-06-12" "MariaDB:5.5=2020-04-11" "PHP:5.3=2014-08-14" "Python:3.4=2019-03-18" "Python:3.10=2026-10-01" "Node.js:8=2019-12-31" "Node.js:21=2024-06-01" "PostgreSQL:9.4=2020-02-13" "MySQL:26.7=2026-10-20" "Apache httpd:2.0=2013-07-10" "Apache httpd:2.4=supported" "Apache Tomcat:10.1=supported" "PHP:7.4=2022-11-28"; do
     _k=${_c%%=*}; eq "end of life $_k" "${_c#*=}" "$(sw_eol_date "${_k%%:*}" "${_k#*:}")"
 done
 
@@ -358,6 +367,74 @@ awk 'BEGIN { for (i=0;i<20500;i++) print "666\troot\troot\tregular file\t/srv/f"
     print "2775\troot\troot\tdirectory\t/srv/d"; print "1777\troot\troot\tdirectory\t/tmp" }' > "$W/scan.raw"
 eq "SUID programs kept after 20,000 world-writable files" "4755 root root /usr/local/bin/backdoor|2755 root mail /usr/bin/x y|" \
     "$(suid_list "$W/scan.raw" 2>/dev/null | tr '\t\n' ' |')"
+
+# ------------------------------------------------------------------ apt security repository (PKGS-7388)
+aptsrc() {  # FILE_NAME CONTENT [MIRROR_LIST_CONTENT] -> file found, relative to the apt folder
+    setup; mkdir -p "$W/apt/sources.list.d"; echo '# moved' > "$W/apt/sources.list"; printf '%s\n' "${3:-}" > "$W/m.list"
+    printf '%s\n' "$2" | sed "s#@M@#$W/m.list#" > "$W/apt/$1"; apt_security_source "$W/apt" | sed "s#^$W/apt/##"
+}
+D822='Types: deb deb-src
+URIs: %s
+Suites: %s
+Components: main'
+# shellcheck disable=SC2059
+d822() { printf "$D822" "$1" "$2"; }
+S=sources.list.d/debian.sources
+eq "apt: mirror+file, security suite" "$S" "$(aptsrc $S "$(d822 mirror+file:///etc/apt/mirrors/debian-security.list trixie-security)")"
+eq "apt: mirror+file, found in the mirror list" "$S" "$(aptsrc $S "$(d822 mirror+file://@M@ stable)" https://deb.debian.org/debian-security)"
+eq "apt: mirror+file without security" "" "$(aptsrc $S "$(d822 mirror+file://@M@ 'trixie trixie-updates')" https://deb.debian.org/debian)"
+eq "apt: mirror list line commented out" "" "$(aptsrc $S "$(d822 mirror+file://@M@ stable)" '# https://deb.debian.org/debian-security')"
+eq "apt: deb822 without mirror" "$S" "$(aptsrc $S "$(d822 http://deb.debian.org/debian-security trixie-security)")"
+eq "apt: second stanza, suites on several lines" "$S" "$(aptsrc $S "$(d822 http://a/debian trixie; printf '\n\nTypes: deb\nURIs: http://a/ubuntu\nSuites:\n noble\n noble-security\n')")"
+eq "apt: stanza disabled" "" "$(aptsrc $S "$(printf 'Enabled: no\n'; d822 http://deb.debian.org/debian-security trixie-security)")"
+eq "apt: ESM alone is not the security repository" "" "$(aptsrc $S "$(d822 https://esm.ubuntu.com/infra/ubuntu noble-infra-security)")"
+eq "apt: one-line format with options" sources.list "$(aptsrc sources.list 'deb [arch=amd64 signed-by=/k.gpg] http://a/debian bookworm-security main')"
+eq "apt: one-line format, deb-src only" "" "$(aptsrc sources.list 'deb-src http://a/debian bookworm-security main')"
+
+# ------------------------------------------------------------------ console animation
+# TERM can be lost when a step ends at once: the spinner must stop anyway (the run then never ended)
+setup
+(   UI=1; UI_COLS=80; UI_MS=0; C_A=""; C_R=""; C_D=""; C_T=""; G_DONE=+; G_DOT=.
+    _ui_spin() { trap '' TERM; echo ready > "$W/ready"; _j=0; while [ $_j -lt 10 ]; do sleep 1; _j=$((_j + 1)); done; echo late > "$W/late"; }
+    ui_step Shares; while [ ! -s "$W/ready" ]; do sleep 1; done; ui_done ) > /dev/null 2>&1
+eq "spinner stopped when TERM is lost" "" "$(cat "$W/late" 2>/dev/null)"
+
+setup; printf 'Runtimes\tNode.js\t8.17.0\nRuntimes\tPHP\t5.6.40\n' > "$W/app_comp.tsv"; printf 'Apache httpd\t2.4.66\n' > "$W/app_web.tsv"; printf 'PostgreSQL\t9.6.24\n' > "$W/app_db.tsv"
+collect_sw_eol 2>/dev/null; eq "end of life rows" "Node.js 2019-12-31 End of life|PHP 2018-12-31 End of life|PostgreSQL 2021-11-11 End of life|Apache httpd not announced Supported|" "$(awk -F '\t' '{ printf "%s %s %s|", $1, $4, $5 }' "$W/sweol.tsv")"
+
+# ------------------------------------------------------------------ odd but valid configuration files
+setup; printf "NAME='Odd OS'\nID='ubuntu'\nVERSION_ID=24.04\nPRETTY_NAME=\"It's 24.04\"\n" > "$W/osr"
+sed -n '/^osr() /p' "$HERE/lib/collect.sh" | sed "s#/etc/os-release#$W/osr#g; s/^osr()/osr_t()/" > "$W/o.sh"
+# shellcheck disable=SC1091
+. "$W/o.sh"; eq "os-release: quotes of both kinds" "ubuntu|24.04|It's 24.04" "$(osr_t ID)|$(osr_t VERSION_ID)|$(osr_t PRETTY_NAME)"
+shares() {  # runs collect_shares on $W/exports and $W/smb.conf
+    sed -n '/^collect_shares() {/,/^}/p' "$HERE/lib/collect.sh" | sed "s#/etc/samba/smb.conf#$W/smb.conf#; s#/etc/exports.d#$W/none#; s#/etc/exports#$W/exports#; s/have testparm/false/; s/^collect_shares()/collect_shares_t()/" > "$W/sh.sh"
+    # shellcheck disable=SC1091
+    . "$W/sh.sh"; collect_shares_t
+}
+printf '/srv/a 10.0.0.1(rw) \\\n   *(rw,no_root_squash)\n/srv/all   # everyone\n/srv/v6 ::/0(ro)\n"/srv/my share" -ro,sync 10.0.0.2 10.0.0.3(rw)\n/srv/dom *.corp.lan(ro)\n' > "$W/exports"
+printf '[GLOBAL]\n guest ok = Yes\n[pub]\n path = /p\n read only = no\n[priv]\n guest ok = no\n writable = yes\n writable = no\n' > "$W/smb.conf"; shares
+eq "NFS exports" "/srv/a>10.0.0.1:rw:|/srv/a>*:rw,no_root_squash:no_root_squash; exported to any host; read-write to a wildcard|/srv/all>*::exported to any host|/srv/v6>::/0:ro:exported to any host|/srv/my share>10.0.0.2:ro,sync:|/srv/my share>10.0.0.3:ro,sync,rw:|/srv/dom>*.corp.lan:ro:|" \
+    "$(awk -F '\t' '{ printf "%s>%s:%s:%s|", $1, $2, $3, $4 }' "$W/nfs.tsv")"
+eq "Samba: defaults of [global], last value wins" "pub yes yes|priv no no|" "$(awk -F '\t' '{ printf "%s %s %s|", $1, $3, $4 }' "$W/smb.tsv")"
+printf 'Storage=persistent\n' > "$W/main.conf"; printf '[Journal]\nStorage=volatile\n' > "$W/drop.conf"
+eq "systemd: drop-in overrides the main file" volatile "$(cfg_last Storage "$W/main.conf" "$W/drop.conf")"; eq "systemd: main file alone" persistent "$(cfg_last Storage "$W/main.conf" "$W/none")"
+setup; printf 'root:x:0:0::/root:/bin/sh\nhidden:x:0:0::/root:/bin/sh' > "$W/passwd"; SUDOERS_OK=0; LASTLOG_SRC=""; SHADOW_OK=0
+sed -n '/^    while IFS=: read -r _n _x/,/^    done < \/etc\/passwd/p' "$HERE/lib/collect.sh" | sed "s#< /etc/passwd#< $W/passwd#" > "$W/pw.sh"; _akf=""; : > "$W/accounts.tsv"; : > "$W/admins.tsv"
+# shellcheck disable=SC1091
+ADMIN_GROUPS=sudo; . "$W/pw.sh" 2>/dev/null; eq "last account without a final newline" "root hidden " "$(cut -f1 "$W/admins.tsv" | tr '\n' ' ')"
+DNS_DOMAIN=corp.lan; REALM=""; SUDO_USER=""; DIR_DOMAIN=corp.lan; : > "$W/dir_users.tsv"; : > "$W/proc_users.tsv"; : > "$W/sudoers.tsv"
+sed -n '/^build_mapping() {/,/^}/p' "$HERE/lib/report.sh" | sed "s#/etc/passwd#$W/passwd#g; s/^build_mapping()/build_mapping_t()/" > "$W/bm.sh"
+# shellcheck disable=SC1091
+. "$W/bm.sh"; build_mapping_t; MAPF="$W/map.tsv"
+eq "-p: second UID 0 account and LDAP name replaced" '"USER-01 cn=x,dc=domain,dc=example root"' "$(jstr "hidden cn=x,dc=corp,dc=lan root")"; MAPF=""
+# a program that only borrows the name of this script is judged; the real parent and children are not
+setup; printf '%s\tsh\t/bin/dash\t0\t\tsh hardenaudit-linux.sh\t50\t1\t0\tno\tS\tno\tno\n50\tsudo\t/usr/bin/sudo\t0\t\tsudo sh hardenaudit-linux.sh\t1\t1\t0\tno\tS\tno\tno\n60\tx\t/tmp/x\t0\t\t/tmp/x hardenaudit-linux.sh\t1\t1\t0\tno\tS\tno\tno\n61\tawk\t/tmp/awk\t0\t\tawk\t%s\t1\t0\tno\tS\tno\tno\n' "$$" "$$" > "$W/procs.tsv"
+collect_processes_view 2>/dev/null; eq "only this audit is left out" "50 this audit|60 runs from a user-writable folder;|61 this audit|" "$(awk -F '\t' -v me="$$" '$1 != me { printf "%s %s|", $1, $15 }' "$W/proc_view.tsv")"
+printf 'a\377b caf\303\251 \360\237\220\247 \303\n' > "$W/u.tsv"; MAPF=""
+eq "invalid UTF-8 replaced, valid kept" "$(printf '[{"T":"a\357\277\275b caf\303\251 \360\237\220\247 \357\277\275"}]')" "$(tsvjson "$W/u.tsv" T:s)"
+printf 'HA-1\tC\tN\tLow\tFailed\t=cmd()\tr\nHA-2\tC\tN\tLow\tFailed\tok=1\tr\n' > "$W/findings.tsv"; write_csv "$W/f.csv"
+eq "CSV: no spreadsheet formula" "'=cmd()|ok=1|" "$(sed 1d "$W/f.csv" | awk -F '","' '{ printf "%s|", $6 }')"
 
 # ------------------------------------------------------------------ pseudonyms
 setup
