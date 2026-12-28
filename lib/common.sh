@@ -115,6 +115,12 @@ cfg_val() {  # cfg_val KEY file...
     cfg_cat "$@" | awk -v k="$_k" 'BEGIN{k=tolower(k)} { line=$0; sub(/[[:space:]]*#.*/,"",line); n=split(line,a,/[[:space:]=]+/); if (tolower(a[1])==k) { sub(/^[^[:space:]=]+[[:space:]]*=?[[:space:]]*/,"",line); gsub(/^"|"$/,"",line); print line; exit } }'
 }
 
+# Like cfg_val, but the last value wins: systemd files, where a drop-in overrides the main file.
+cfg_last() {  # cfg_last KEY main-file drop-in...
+    _k=$1; shift
+    cfg_cat "$@" | awk -v k="$_k" 'BEGIN{k=tolower(k)} { line=$0; n=split(line,a,/[[:space:]=]+/); if (tolower(a[1])==k) { sub(/^[^=]*=[[:space:]]*/,"",line); gsub(/^"|"$/,"",line); v=line } } END { if (v != "") print v }'
+}
+
 # ---------------- JSON ----------------
 # Pseudonymisation (-p): names are replaced in collected VALUES while the JSON / CSV is written, never in
 # key names or in the fixed vocabulary of the report (type "e" below, jraw). $W/map.tsv = name<TAB>pseudonym;
@@ -128,6 +134,15 @@ AWK_MAP='
         close(f)
         for (i = 1; i <= mapn; i++) for (j = i + 1; j <= mapn; j++) if (length(mapo[j]) > length(mapo[i])) { t = mapo[i]; mapo[i] = mapo[j]; mapo[j] = t; t = mapp[i]; mapp[i] = mapp[j]; mapp[j] = t }
         for (i = 1; i <= mapn; i++) { t = ""; k = i; do { c = k % 5; t = sprintf("%c", 3 + c) t; k = int(k / 5) } while (k > 0); mapm[i] = "\001" t "\002"; mapi[mapm[i]] = i } }
+    # bytes that are not valid UTF-8 (odd file names) become U+FFFD: the JSON stays readable by every parser
+    function u8(s,   o) {
+        if (s !~ /[\200-\377]/) return s
+        o = ""
+        while (match(s, /[\200-\377]/)) {
+            o = o substr(s, 1, RSTART - 1); s = substr(s, RSTART)
+            if (match(s, /^([\302-\337][\200-\277]|\340[\240-\277][\200-\277]|[\341-\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\360[\220-\277][\200-\277][\200-\277]|[\361-\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277])/)) { o = o substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1) }
+            else { o = o "\357\277\275"; s = substr(s, 2) } }
+        return o s }
     function map_bnd(c) { return c == "" || c !~ /[A-Za-z0-9_-]/ }
     function map(s,   i, k, o, r, L, b, a, m) {
         if (!mapn || s == "") return s
@@ -147,7 +162,7 @@ AWK_MAP='
 '
 # js STRING -> JSON-escaped string without quotes ("<" escaped so it is safe inside <script>)
 js() {
-    printf '%s' "$1" | awk -v mapf="$MAPF" "$AWK_MAP"'function esc(s,   o, i, c) { o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s } BEGIN { ORS=""; map_load(mapf) } { if (NR>1) printf " "; printf "%s", esc(map($0)) }'
+    printf '%s' "$1" | awk -v mapf="$MAPF" "$AWK_MAP"'function esc(s,   o, i, c) { s = u8(s); o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s } BEGIN { ORS=""; map_load(mapf) } { if (NR>1) printf " "; printf "%s", esc(map($0)) }'
 }
 jstr() { printf '"%s"' "$(js "$1")"; }
 jraw() { printf '"%s"' "$(MAPF=""; js "$1")"; }   # fixed vocabulary: never pseudonymised
@@ -160,7 +175,7 @@ jbool() { case "$1" in 1|true|True|yes|Yes|Y|on) printf true ;; 0|false|False|no
 tsvjson() {
     if [ ! -s "$1" ]; then printf '[]'; return; fi
     awk -F '\t' -v spec="$2" -v mapf="$MAPF" "$AWK_MAP"'
-    function esc(s,   o, i, c) { o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s }
+    function esc(s,   o, i, c) { s = u8(s); o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s }
     function val(t, v,   n, a, i, o) {
         if (t == "n") return (v ~ /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/) ? v : "null"
         if (t == "b") { if (v ~ /^(1|true|True|yes|Yes|Y|on)$/) return "true"; if (v ~ /^(0|false|False|no|No|N|off)$/) return "false"; return "null" }

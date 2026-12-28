@@ -33,7 +33,7 @@ build_kv() {
 
 cis_sections_json() {
     awk -F '\t' -v mapf="$MAPF" -v t1="$(cis_section_title 1)" -v t2="$(cis_section_title 2)" -v t3="$(cis_section_title 3)" -v t4="$(cis_section_title 4)" -v t5="$(cis_section_title 5)" -v t6="$(cis_section_title 6)" -v t7="$(cis_section_title 7)" "$AWK_MAP"'
-    function esc(s,   o, i, c) { o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s }
+    function esc(s,   o, i, c) { s = u8(s); o = ""; while ((i = match(s, /[\\"<\001-\037]/)) > 0) { c = substr(s, i, 1); o = o substr(s, 1, i - 1); if (c == "\\") o = o "\\\\"; else if (c == "\"") o = o "\\\""; else if (c == "<") o = o "\\u003c"; else o = o " "; s = substr(s, i + 1) } return o s }
     BEGIN { map_load(mapf); title[1]=t1; title[2]=t2; title[3]=t3; title[4]=t4; title[5]=t5; title[6]=t6; title[7]=t7 }
     { s=$1; n[s]++; if ($4=="Passed") p[s]++; else if ($4=="Failed") f[s]++; else na[s]++
       row[s, n[s]] = "{\"Section\":\"" esc($1) "\",\"ID\":\"" esc($2) "\",\"Name\":\"" esc($3) "\",\"Status\":\"" esc($4) "\",\"Severity\":\"" esc($5) "\",\"Result\":\"" esc(map($6)) "\",\"Recommended\":\"" esc($7) "\",\"Note\":\"" esc($8) "\"}" }
@@ -141,7 +141,7 @@ write_json() {
 write_csv() {  # findings CSV (same columns as the Windows version), UTF-8 with BOM for Excel
     { printf '\357\273\277'
       printf '"ID","Category","Name","Severity","TestResult","Result","Recommended","Risk","Recommendation","Reference","Evidence"\r\n'
-      awk -F '\t' -v mapf="$MAPF" "$AWK_MAP"'BEGIN { map_load(mapf) } { o=""; for (i=1;i<=11;i++) { v=(i==6) ? map($i) : $i; gsub(/"/,"\"\"",v); o=o (i>1?",":"") "\"" v "\"" } printf "%s\r\n", o }' "$W/findings.tsv"
+      awk -F '\t' -v mapf="$MAPF" "$AWK_MAP"'BEGIN { map_load(mapf) } { o=""; for (i=1;i<=11;i++) { v=u8((i==6) ? map($i) : $i); if (v ~ /^[=+@\t\r-]/) v="\047" v; gsub(/"/,"\"\"",v); o=o (i>1?",":"") "\"" v "\"" } printf "%s\r\n", o }' "$W/findings.tsv"
     } > "$1"
 }
 
@@ -178,12 +178,14 @@ build_mapping() {
         _lo=$(printf '%s' "$_d" | tr 'A-Z' 'a-z'); _up=$(printf '%s' "$_d" | tr 'a-z' 'A-Z')
         awk -F '\t' -v d="$_lo" '$1==d { f=1 } END { exit !f }' "$W/map.tsv" || rec "$W/map.tsv" "$_lo" "domain.example"
         awk -F '\t' -v d="$_up" '$1==d { f=1 } END { exit !f }' "$W/map.tsv" || rec "$W/map.tsv" "$_up" "DOMAIN.EXAMPLE"
+        # the same domain as an LDAP name (search bases, bind accounts)
+        case "$_lo" in *.*) _dn="dc=$(printf '%s' "$_lo" | sed 's/\./,dc=/g')"; rec "$W/map.tsv" "$_dn" "dc=domain,dc=example"; rec "$W/map.tsv" "$(printf '%s' "$_dn" | sed 's/dc=/DC=/g')" "DC=domain,DC=example" ;; esac
         _nb=$(printf '%s' "$_up" | cut -d. -f1); [ ${#_nb} -ge 3 ] && rec "$W/map.tsv" "$_nb" "DOMAIN"
     done
     for _sv in ${DIR_SERVERS:-}; do _h=$(printf '%s' "$_sv" | sed -E 's#^[a-z]+://##; s#[:/].*##'); [ -n "$_h" ] && [ "$_h" != _srv_ ] && rec "$W/map.tsv" "$_h" "dc.domain.example"; done
-    # human accounts (UID_MIN..59999, and accounts below UID_MIN whose home is under /home: people
-    # created with a system UID), directory accounts seen on the host, accounts named in sudoers / admin lists
-    { awk -F: -v min="${UID_MIN:-1000}" '($3>=min && $3<60000) || ($3>0 && $3<min && $6 ~ /^\/home\//) { print $1 }' /etc/passwd
+    # human accounts (UID_MIN and above, a second UID 0 account, and accounts below UID_MIN whose home is
+    # under /home: people created with a system UID), directory accounts seen on the host, accounts named in sudoers / admin lists
+    { awk -F: -v min="${UID_MIN:-1000}" '$1 != "root" && $1 != "nobody" && ($3>=min || $3==0 || $6 ~ /^\/home\//) { print $1 }' /etc/passwd
       awk -F '\t' '{ u=$1; sub(/^.*\\/,"",u); sub(/@.*/,"",u); print u }' "$W/dir_users.tsv" 2>/dev/null
       awk -F '\t' 'NR==FNR { split($0,a,":"); l[a[1]]=1; next } !($2 in l) && $2 !~ /^[0-9]+$/ { u=$2; sub(/^.*\\/,"",u); sub(/@.*/,"",u); print u }' /etc/passwd "$W/proc_users.tsv" 2>/dev/null
       awk -F '\t' '{ n=split($2, a, ","); for (i=1;i<=n;i++) { p=a[i]; gsub(/"/,"",p); if (p !~ /^(root|ALL)$/ && p !~ /^[%!#+]/) print p } }' "$W/sudoers.tsv" 2>/dev/null

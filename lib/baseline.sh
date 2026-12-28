@@ -131,7 +131,7 @@ baseline_s1() {
     chk_sysctl $S 1.46 Medium "Hard link protection is enabled" fs.protected_hardlinks 1 1
     chk_sysctl $S 1.47 Low "Core dumps of SUID programs are disabled" fs.suid_dumpable 0 0
     _hc=$(cfg_cat /etc/security/limits.conf /etc/security/limits.d/*.conf | awk '$1=="*" && $2=="hard" && $3=="core" { print $4 }' | tail -1)
-    _sd=$(cfg_val Storage /etc/systemd/coredump.conf /etc/systemd/coredump.conf.d/*.conf)
+    _sd=$(cfg_last Storage /etc/systemd/coredump.conf /etc/systemd/coredump.conf.d/*.conf)
     if [ "$_hc" = 0 ] || [ "$_sd" = none ]; then cis $S 1.48 Low "Core dumps are restricted" "* hard core 0 (or systemd-coredump Storage=none)" "$P" "hard core ${_hc:-unset}, coredump Storage=${_sd:-default}"
     else cis $S 1.48 Low "Core dumps are restricted" "* hard core 0 (or systemd-coredump Storage=none)" "$F" "hard core ${_hc:-unset}, coredump Storage=${_sd:-default}"; fi
     # MAC
@@ -359,7 +359,8 @@ EOF
     _sl=$(awk -F '\t' '$17=="yes" && $6=="yes" && $1!="sync" && $1!="shutdown" && $1!="halt" { print $1 "(" $4 ")" }' "$W/accounts.tsv" | head -8 | tr '\n' ' ')
     if [ -z "$_sl" ]; then cis $S 5.62 Medium "System accounts cannot log in (nologin shell)" "nologin / false" "$P" "none"; else cis $S 5.62 Medium "System accounts cannot log in (nologin shell)" "nologin / false" "$F" "$_sl"; fi
     _rp=""; _pth=$PATH_ORIG; case ":$_pth:" in *::*|*:.:*) _rp="empty or '.' entry" ;; esac
-    for _d in $(printf '%s' "$_pth" | tr ':' ' '); do [ -d "$_d" ] || continue; _m=$(fmode "$_d"); { mode_o_w "$_m" || [ "$(fowner "$_d")" != root ]; } && _rp="${_rp:+$_rp; }$_d ($_m $(fowner "$_d"))"; done
+    _oi=$IFS; IFS=:; set -f; set -- $_pth; set +f; IFS=$_oi   # folder names can hold spaces
+    for _d in "$@"; do [ -d "$_d" ] || continue; _m=$(fmode "$_d"); { mode_o_w "$_m" || [ "$(fowner "$_d")" != root ]; } && _rp="${_rp:+$_rp; }$_d ($_m $(fowner "$_d"))"; done
     if [ -z "$_rp" ]; then cis $S 5.63 Medium "root's PATH is safe (no '.', no writable directory)" "no '.', no group/other-writable directory" "$P" "OK"; else cis $S 5.63 Medium "root's PATH is safe (no '.', no writable directory)" "no '.', no group/other-writable directory" "$F" "$_rp"; fi
 }
 

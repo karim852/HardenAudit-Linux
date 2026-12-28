@@ -1,7 +1,7 @@
 # shellcheck shell=sh
 # HardenAudit for Linux - read-only collectors. Nothing here changes the system.
 
-osr() { [ -r /etc/os-release ] && awk -F= -v k="$1" '$1==k { v=$0; sub(/^[^=]*=/,"",v); gsub(/^"|"$/,"",v); print v; exit }' /etc/os-release; }
+osr() { [ -r /etc/os-release ] && awk -F= -v k="$1" '$1==k { v=$0; sub(/^[^=]*=/,"",v); gsub(/^["\047]|["\047]$/,"",v); print v; exit }' /etc/os-release; }
 
 # ---------------------------------------------------------------- platform
 detect_platform() {
@@ -124,34 +124,38 @@ collect_accounts() {
 
     # admin groups and sudoers rules
     ADMIN_GROUPS="sudo wheel"   # only used when the sudoers files cannot be read
-    _sudo_files=""
-    if [ -r /etc/sudoers ]; then
-        _sudo_files="/etc/sudoers"
-        # sudo ignores files in sudoers.d whose name ends in ~ or contains a dot
-        for _f in /etc/sudoers.d/*; do [ -f "$_f" ] && case "${_f##*/}" in *~|*.*) ;; *) _sudo_files="$_sudo_files $_f" ;; esac; done
-        for _f in $_sudo_files; do
-            sed -e 's/^[[:space:]]*//' "$_f" 2>/dev/null | awk -v f="$_f" '
-                /^#/ && !/^#include/ { next } /^$/ { next }
+    : > "$W/sudoers.lst"; : > "$W/sudoers.cfg"
+    _sf=/etc/sudoers; [ -e "$_sf" ] || [ ! -r /usr/etc/sudoers ] || _sf=/usr/etc/sudoers   # vendor file (openSUSE)
+    if [ -r "$_sf" ]; then
+        sudoers_files "$_sf" 0
+        while IFS= read -r _f; do
+            sudoers_join "$_f" >> "$W/sudoers.cfg"
+            sudoers_join "$_f" | awk -v f="$_f" '
+                # ALL anywhere in the command list: "ALL, !/usr/bin/passwd" still gives root
+                function allcmd(l,   n, h, i, m, c, j, r) {
+                    n=split(l, h, / : /)
+                    for (i=1;i<=n;i++) { r=h[i]; sub(/^[^=]*=/, "", r); gsub(/\([^)]*\)/, "", r); m=split(r, c, ",")
+                        for (j=1;j<=m;j++) { gsub(/^ +| +$/, "", c[j]); while (c[j] ~ /^[A-Z_]+: */) sub(/^[A-Z_]+: */, "", c[j]); if (c[j]=="ALL") return "yes" } }
+                    return "no" }
                 /^(Defaults|Cmnd_Alias|User_Alias|Host_Alias|Runas_Alias|@include|#include)/ { next }
-                { line=$0; while (line ~ /\\$/ && (getline nx) > 0) { sub(/\\$/,"",line); line=line " " nx }
+                { line=$0
                   gsub(/[ \t]+/, " ", line)   # rules are often written with tabs, which would split the record
                   sub(/ #([^0-9].*)?$/, "", line); sub(/ $/, "", line)
                   i=index(line,"="); if (i) { p=substr(line,1,i-1); gsub(/[ \t]*,[ \t]*/,",",p); line=p substr(line,i) }
-                  p=line; gsub(/\\[ \t]/, "\001", p); sub(/[[:space:]].*/,"",p); gsub(/\001/, " ", p); np=(line ~ /NOPASSWD/) ? "yes" : "no"; all=(line ~ /=[[:space:]]*(\([^)]*\)[[:space:]]*)?([A-Z_]+:[[:space:]]*)*ALL[[:space:]]*$/) ? "yes" : "no"
+                  p=line; gsub(/\\[ \t]/, "\001", p); sub(/[[:space:]].*/,"",p); gsub(/\001/, " ", p); np=(line ~ /NOPASSWD/) ? "yes" : "no"; all=allcmd(line)
                   print f "\t" p "\t" line "\t" np "\t" all }' >> "$W/sudoers.tsv"
-        done
+        done < "$W/sudoers.lst"
         SUDOERS_OK=1
     else
         SUDOERS_OK=0
         [ -e /etc/sudoers ] && err "Accounts" "/etc/sudoers not readable (run as root): sudo rules not collected."
     fi
-    cfg_cat $_sudo_files > "$W/sudoers.cfg" 2>/dev/null
     sudo_admins
 
     # authorized keys file patterns from sshd (default .ssh/authorized_keys .ssh/authorized_keys2)
     _akf=$(sshget authorizedkeysfile); [ -n "$_akf" ] || _akf=".ssh/authorized_keys .ssh/authorized_keys2"
 
-    while IFS=: read -r _n _x _uid _gid _gecos _home _shell; do
+    while IFS=: read -r _n _x _uid _gid _gecos _home _shell || [ -n "$_n" ]; do   # the last line can lack its newline
         case "$_n" in ''|'#'*|'+'*) continue ;; esac
         _inter=yes
         case "$_shell" in ''|*/nologin|*/false|/bin/sync|/sbin/shutdown|/sbin/halt|/usr/sbin/nologin|*/git-shell) _inter=no ;; esac
@@ -167,7 +171,7 @@ collect_accounts() {
                 *) _pst="Set"; _locked=no ;;
             esac
             if [ -n "$_lchg" ] && [ "$_lchg" -gt 0 ] 2>/dev/null; then
-                _age=$(( NOW_EPOCH / 86400 - _lchg )); _lchgd=$(date -d "@$(( _lchg * 86400 ))" '+%Y-%m-%d' 2>/dev/null)
+                _age=$(( NOW_EPOCH / 86400 - _lchg )); _lchgd=$(date -u -d "@$(( _lchg * 86400 ))" '+%Y-%m-%d' 2>/dev/null)
             fi
         fi
         [ "$_x" = "" ] && _pst="Empty in /etc/passwd"
@@ -213,6 +217,27 @@ collect_accounts() {
         _sys=no; [ "$_uid" -lt "${UID_MIN:-1000}" ] 2>/dev/null && [ "$_uid" != 0 ] && _sys=yes
         rec "$W/accounts.tsv" "$_n" "$_uid" "$_gid" "$_shell" "$_home" "$_inter" "$_pst" "$_locked" "$_adm" "$_ll" "$_lld" "$_lchgd" "$_age" "$_max" "$_grps" "$_keys" "$_sys"
     done < /etc/passwd
+}
+
+# sudoers_files FILE DEPTH: the file and the ones it includes, in order, one per line in sudoers.lst.
+# As sudo does, names that end in ~ or contain a dot are ignored in an included folder.
+sudoers_files() {
+    [ -f "$1" ] && [ -r "$1" ] && [ "$2" -lt 8 ] || return 0
+    grep -qxF -- "$1" "$W/sudoers.lst" && return 0
+    printf '%s\n' "$1" >> "$W/sudoers.lst"
+    sudoers_join "$1" | sed -n 's/^[@#]include\(dir\)\{0,1\}[[:space:]]\{1,\}"\{0,1\}\([^"]*[^"[:space:]]\).*/\1:\2/p' | while IFS= read -r _i; do
+        _ip=${_i#*:}; case "$_ip" in *%h*) _ip=$(printf '%s' "$_ip" | sed "s/%h/$HOSTNAME_S/g") ;; esac
+        case "$_ip" in /*) ;; *) _ip="${1%/*}/$_ip" ;; esac
+        case "$_i" in
+            dir:*) for _if in "$_ip"/*; do case "${_if##*/}" in *~|*.*) ;; *) ( sudoers_files "$_if" $(($2 + 1)) ) ;; esac; done ;;
+            *) ( sudoers_files "$_ip" $(($2 + 1)) ) ;;
+        esac
+    done
+}
+# Logical lines of a sudoers file: continued lines joined, comments removed ("#1000 ALL=..." is a user ID).
+sudoers_join() {
+    awk '{ l=$0; while (l ~ /\\$/ && (getline nx) > 0) { sub(/\\$/, "", l); sub(/^[ \t]+/, "", nx); l=l " " nx }
+           sub(/^[ \t]+/, "", l); if (l == "" || (l ~ /^#/ && l !~ /^#include/ && l !~ /^#[0-9]+[ \t,].*=/)) next; print l }' "$1" 2>/dev/null
 }
 
 # Users and groups that a sudoers rule lets run every command as root -> sudo_admins.tsv (user|group, name).
@@ -583,7 +608,7 @@ collect_time() {
         T 10 ntpq -pn 2>/dev/null | grep -q '^\*' && TIME_SYNC=yes
     fi
     TIME_SERVERS=$( { cfg_cat /etc/chrony.conf /etc/chrony/chrony.conf /etc/chrony/sources.d/*.sources /etc/ntp.conf /etc/ntpsec/ntp.conf 2>/dev/null | awk '$1=="server"||$1=="pool"||$1=="peer" { print $2 }';
-                      cfg_val NTP /etc/systemd/timesyncd.conf /etc/systemd/timesyncd.conf.d/*.conf | tr ' ' '\n'; } | awk 'NF && !s[$0]++' | head -8 | tr '\n' ' ')
+                      cfg_last NTP /etc/systemd/timesyncd.conf /etc/systemd/timesyncd.conf.d/*.conf | tr ' ' '\n'; } | awk 'NF && !s[$0]++' | head -8 | tr '\n' ' ')
     [ -n "$TIME_SERVERS" ] || { [ "$TIME_SVC" = systemd-timesyncd ] && TIME_SERVERS="(distribution default)"; }
 }
 
@@ -594,25 +619,32 @@ collect_shares() {
     if [ -r "$SMB_CONF" ]; then
         if have testparm; then T 20 testparm -s "$SMB_CONF" > "$W/smb.raw" 2>/dev/null; fi
         [ -s "$W/smb.raw" ] || cp "$SMB_CONF" "$W/smb.raw" 2>/dev/null
-        SMB_GLOBAL_GUEST=$(awk '/^\[global\]/{g=1;next} /^\[/{g=0} g && tolower($0) ~ /map to guest/ { sub(/.*=[ \t]*/,""); print; exit }' "$W/smb.raw")
+        SMB_GLOBAL_GUEST=$(awk 'tolower($0) ~ /^[ \t]*\[global\]/{g=1;next} /^\[/{g=0} g && tolower($0) ~ /map to guest/ { sub(/.*=[ \t]*/,""); print; exit }' "$W/smb.raw")
         awk -v mg="$SMB_GLOBAL_GUEST" '
-            function flush() { if (n != "" && n != "global") print n "\t" path "\t" (wr ? "yes" : "no") "\t" (guest ? "yes" : "no") "\t" vu "\t" (br ? "yes" : "no") "\t" (n ~ /\$$/ || n=="printers" || n=="print$" ? "yes" : "no") }
+            function flush() { if (tolower(n) == "global") { gw=wr; gg=guest; gv=vu; gb=br } else if (n != "") print n "\t" path "\t" (wr ? "yes" : "no") "\t" (guest ? "yes" : "no") "\t" vu "\t" (br ? "yes" : "no") "\t" (n ~ /\$$/ || n=="printers" || n=="print$" ? "yes" : "no") }
+            BEGIN { gb=1; br=1 }
             /^[ \t]*[#;]/ { next }
-            /^[ \t]*\[/ { flush(); n=$0; gsub(/^[ \t]*\[|\][ \t]*$/,"",n); path=""; wr=0; guest=0; vu=""; br=1; next }
+            /^[ \t]*\[/ { flush(); n=$0; gsub(/^[ \t]*\[|\][ \t]*$/,"",n); path=""; wr=gw+0; guest=gg+0; vu=gv; br=gb; next }   # [global] gives the defaults of the shares
             { l=tolower($0); v=$0; sub(/^[^=]*=[ \t]*/,"",v); gsub(/[ \t]+$/,"",v)
               if (l ~ /^[ \t]*path[ \t]*=/) path=v
-              if (l ~ /^[ \t]*(writable|writeable|write ok)[ \t]*=[ \t]*(yes|true|1)/) wr=1
-              if (l ~ /^[ \t]*read only[ \t]*=[ \t]*(no|false|0)/) wr=1
-              if (l ~ /^[ \t]*(guest ok|public)[ \t]*=[ \t]*(yes|true|1)/) guest=1
+              if (l ~ /^[ \t]*(writable|writeable|write ok)[ \t]*=/) wr=(tolower(v) ~ /^(yes|true|1)/)
+              if (l ~ /^[ \t]*read only[ \t]*=/) wr=(tolower(v) ~ /^(no|false|0)/)
+              if (l ~ /^[ \t]*(guest ok|public)[ \t]*=/) guest=(tolower(v) ~ /^(yes|true|1)/)
               if (l ~ /^[ \t]*valid users[ \t]*=/) vu=v
               if (l ~ /^[ \t]*browseable[ \t]*=[ \t]*(no|false|0)/) br=0 }
             END { flush() }' "$W/smb.raw" > "$W/smb.tsv"
     fi
     for _e in /etc/exports /etc/exports.d/*.exports; do
         [ -r "$_e" ] || continue
-        sed -e 's/#.*//' "$_e" | awk -v f="$_e" 'NF { p=$1; for (i=2;i<=NF;i++) { c=$i; o=""; if (match(c, /\(.*\)/)) { o=substr(c, RSTART+1, RLENGTH-2); c=substr(c, 1, RSTART-1) } if (c=="") c="*"
-              risk=""; if (o ~ /no_root_squash/) risk="no_root_squash"; if (c=="*" || c ~ /^\*|^0\.0\.0\.0/) risk=risk (risk?"; ":"") "exported to any host"; if (o ~ /(^|,)rw(,|$)/ && c ~ /\*/) risk=risk (risk?"; ":"") "read-write to a wildcard"; if (o ~ /insecure(,|$)/) risk=risk (risk?"; ":"") "insecure (unprivileged ports)"
-              print p "\t" c "\t" o "\t" risk "\t" f } }' >> "$W/nfs.tsv"
+        awk -v f="$_e" '{ l=$0; while (l ~ /\\$/ && (getline nx) > 0) { sub(/\\$/, " ", l); l=l nx } sub(/#.*/, "", l); sub(/^[ \t]+/, "", l); if (l == "") next
+              if (l ~ /^"/) { l=substr(l, 2); i=index(l, "\""); if (!i) next; p=substr(l, 1, i-1); l=substr(l, i+1) } else { p=l; sub(/[ \t].*/, "", p); l=substr(l, length(p)+1) }
+              gsub(/\\040/, " ", p); n=split(l, t, /[ \t]+/); def=""; k=0
+              for (i=1;i<=n;i++) { if (t[i] == "") continue; if (t[i] ~ /^-/) { def=substr(t[i], 2); continue } cl[++k]=t[i] }
+              if (!k) cl[k=1]="*"     # a path without client is exported to every host
+              for (i=1;i<=k;i++) { c=cl[i]; o=def; if (match(c, /\(.*\)/)) { o=o (o != "" ? "," : "") substr(c, RSTART+1, RLENGTH-2); c=substr(c, 1, RSTART-1) } if (c=="") c="*"
+              any=(c=="*" || c ~ /^0\.0\.0\.0(\/0|$)/ || c ~ /^::\/0/)
+              risk=""; if (o ~ /no_root_squash/) risk="no_root_squash"; if (any) risk=risk (risk?"; ":"") "exported to any host"; if (o ~ /(^|,)rw(,|$)/ && (any || c ~ /\*/)) risk=risk (risk?"; ":"") "read-write to a wildcard"; if (o ~ /insecure(,|$)/) risk=risk (risk?"; ":"") "insecure (unprivileged ports)"
+              print p "\t" c "\t" o "\t" risk "\t" f } }' "$_e" >> "$W/nfs.tsv"
     done
 }
 
@@ -633,16 +665,19 @@ collect_fsscan() {
     : > "$W/fsscan.raw"; : > "$W/fsscan.tsv"; : > "$W/unowned.tsv"; : > "$W/suid.tsv"; FS_SCANNED=no
     [ "$QUICK" = 1 ] && { err "Permissions" "Quick mode: file system scan (world-writable, SUID/SGID, unowned files) skipped."; return 0; }
     have find || { err "Permissions" "find (findutils) is not installed: file system scan (world-writable, SUID/SGID, unowned files) skipped."; return 0; }
-    _mps=$(awk '$3 ~ /^(ext[234]|xfs|btrfs|zfs|f2fs|jfs|reiserfs|overlay)$/ { print $2 }' /proc/mounts 2>/dev/null | awk '!s[$0]++' | grep -vE '^/(proc|sys|dev|run|snap|var/lib/(docker|containers|containerd))(/|$)')
-    [ -n "$_mps" ] || _mps=/
-    say "Scanning file systems: $(echo $_mps | tr '\n' ' ')"
-    for _mp in $_mps; do
+    # /proc/mounts writes a space in a folder name as \040
+    awk '$3 ~ /^(ext[234]|xfs|btrfs|zfs|f2fs|jfs|reiserfs|overlay)$/ { print $2 }' /proc/mounts 2>/dev/null | awk '!s[$0]++' | grep -vE '^/(proc|sys|dev|run|snap|var/lib/(docker|containers|containerd))(/|$)' | sed 's/\\040/ /g; s/\\011/	/g; s/\\134/\\/g' > "$W/mounts.lst"
+    [ -s "$W/mounts.lst" ] || echo / > "$W/mounts.lst"
+    say "Scanning file systems: $(tr '\n' ' ' < "$W/mounts.lst")"
+    while IFS= read -r _mp; do
         fs_find "$_mp" ! -type l \( -perm -0002 -o -perm -4000 -o -perm -2000 \) -exec stat -c '%a	%U	%G	%F	%n' {} + 2>/dev/null >> "$W/fsscan.raw"
         [ $? = 124 ] && err "Permissions" "File system scan of $_mp stopped after ${FS_TIMEOUT}s: results are partial."
         if find / -maxdepth 0 -nouser >/dev/null 2>&1; then
             fs_find "$_mp" \( -nouser -o -nogroup \) -print 2>/dev/null | head -500 >> "$W/unowned.tsv"
         fi
-    done
+    done < "$W/mounts.lst"
+    # the same folder can be mounted twice (bind mounts)
+    awk '!s[$0]++' "$W/fsscan.raw" > "$W/fsscan.uniq" && mv "$W/fsscan.uniq" "$W/fsscan.raw"
     head -n 20000 "$W/fsscan.raw" > "$W/fsscan.tsv"
     _fsn=$(wc -l < "$W/fsscan.raw" | tr -d ' ')
     [ "$_fsn" -gt 20000 ] && err "Permissions" "$_fsn world-writable, SUID or SGID entries found: the world-writable list is limited to the first 20,000 entries (SUID / SGID programs are all kept)."
@@ -723,7 +758,7 @@ EOF
         [ -n "$_i" ] && rec "$W/wexec.tsv" "$1" "$2" "$_m" "$_o" "$_g" "$_i"
         return 0
     }
-    for _d in $(printf '%s' "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH_ORIG" | tr ':' '\n' | awk 'NF && !s[$0]++'); do
+    printf '%s\n' "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH_ORIG" | tr ':' '\n' | awk '$0 != "" && !s[$0]++' | while IFS= read -r _d; do
         case "$_d" in /*) _wcheck "$_d" "PATH directory" ;; *) rec "$W/wexec.tsv" "$_d" "PATH directory" "" "" "" "relative entry in PATH" ;; esac
     done
     for _d in /etc/systemd/system /lib/systemd/system /usr/lib/systemd/system; do
@@ -763,12 +798,13 @@ EOF
 collect_logging() {
     : > "$W/agents.tsv"; : > "$W/fwd.tsv"; : > "$W/logfiles.tsv"; : > "$W/auditareas.tsv"; : > "$W/coverage.tsv"; : > "$W/secrets.tsv"
     # journald
-    JD_STORAGE=$(cfg_val Storage /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf /usr/lib/systemd/journald.conf.d/*.conf); JD_STORAGE=${JD_STORAGE:-auto}
+    _jc="/usr/lib/systemd/journald.conf /etc/systemd/journald.conf /usr/lib/systemd/journald.conf.d/*.conf /run/systemd/journald.conf.d/*.conf /etc/systemd/journald.conf.d/*.conf"
+    JD_STORAGE=$(cfg_last Storage $_jc); JD_STORAGE=${JD_STORAGE:-auto}
     JD_PERSIST=no
     case "$JD_STORAGE" in persistent) JD_PERSIST=yes ;; auto) [ -d /var/log/journal ] && JD_PERSIST=yes ;; esac
     [ "$INIT" = systemd ] || JD_PERSIST=n/a
-    JD_MAXUSE=$(cfg_val SystemMaxUse /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf)
-    JD_FWD_SYSLOG=$(cfg_val ForwardToSyslog /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf)
+    JD_MAXUSE=$(cfg_last SystemMaxUse $_jc)
+    JD_FWD_SYSLOG=$(cfg_last ForwardToSyslog $_jc)
     # syslog daemon
     SYSLOG_D=""
     for _s in rsyslogd syslog-ng syslogd; do proc_running "$_s" && { SYSLOG_D=$_s; break; }; done
@@ -779,7 +815,7 @@ collect_logging() {
     [ -n "$_rs" ] && rec "$W/fwd.tsv" "rsyslog" "$(proc_running rsyslogd && echo yes || echo no)" "/etc/rsyslog.conf, /etc/rsyslog.d" "$_rs" "Remote target configured"
     _sn=$(cfg_cat /etc/syslog-ng/syslog-ng.conf /etc/syslog-ng/conf.d/*.conf | grep -oE '(network|syslog|tcp|udp|tcp6|udp6)\([[:space:]]*"[^"]+"' | sed 's/.*"\(.*\)"/\1/' | awk '!s[$0]++' | head -5 | tr '\n' ' ')
     [ -n "$_sn" ] && rec "$W/fwd.tsv" "syslog-ng" "$(proc_running syslog-ng && echo yes || echo no)" "/etc/syslog-ng" "$_sn" "Remote destination configured"
-    _ju=$(cfg_val URL /etc/systemd/journal-upload.conf /etc/systemd/journal-upload.conf.d/*.conf)
+    _ju=$(cfg_last URL /etc/systemd/journal-upload.conf /etc/systemd/journal-upload.conf.d/*.conf)
     [ -n "$_ju" ] && rec "$W/fwd.tsv" "systemd-journal-upload" "$(svc_active systemd-journal-upload && echo yes || echo no)" "/etc/systemd/journal-upload.conf" "$_ju" "Upload URL configured"
 
     # security agents (EDR / AV / HIDS / forwarders): Product|Role|process regex|path
